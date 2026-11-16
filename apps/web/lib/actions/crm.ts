@@ -178,6 +178,23 @@ export async function setContactsViewAction(view: "kanban" | "list", query = "")
   redirect("/contacts");
 }
 
+/** Remember List or Kanban on the Projects page, and go back to the same search. */
+export async function setProjectsViewAction(view: "kanban" | "list", query = "") {
+  await asUser(async (tx, session) => {
+    await tx
+      .updateTable("users")
+      .set({ preferences: sql`preferences || ${JSON.stringify({ projects_view: view })}::jsonb` })
+      .where("id", "=", session.userId)
+      .execute();
+  });
+  revalidatePath("/projects");
+  const q = new URLSearchParams(query);
+  q.delete("view");
+  // The board shows every stage, so a stage filter only applies to the list.
+  if (view === "kanban") q.delete("stage");
+  redirect(q.size ? `/projects?${q}` : "/projects");
+}
+
 const noteSchema = z.object({
   body: z.string().trim().min(1, "Write a note first"),
   project_id: z

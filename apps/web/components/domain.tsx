@@ -64,6 +64,10 @@ export function stageDotClass(stage: ContactStage) {
   return PILL[CONTACT_STAGE_TONE[stage]].dot;
 }
 
+export function projectStageDotClass(stage: ProjectStage) {
+  return PILL[STAGE_TONE[stage]].dot;
+}
+
 function Pill({ tone, children }: { tone: Tone; children: React.ReactNode }) {
   return (
     <span className={cn("inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[12.5px] font-semibold whitespace-nowrap", PILL[tone].pill)}>
