@@ -94,6 +94,8 @@ test("delete an invoice raised by mistake; it's voided in Xero, and paid ones ca
   const row = page.getByTestId("invoice-row").filter({ hasText: "Duplicate to delete" });
   const number = (await row.locator("p").first().textContent())!.match(/\S+-INV-\d+/)![0];
   await expect.poll(() => Boolean(byNumber(number)), { timeout: 20_000 }).toBe(true);
+  await page.reload();
+  await expect(row.getByTestId("xero-status")).toContainText("In Xero");
 
   await row.getByRole("button", { name: `Delete ${number}` }).click();
   const confirm = page.getByRole("alertdialog", { name: `Delete invoice ${number}?` });
