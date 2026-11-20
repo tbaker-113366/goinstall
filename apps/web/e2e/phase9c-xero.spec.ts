@@ -88,10 +88,10 @@ test("delete an invoice raised by mistake; it's voided in Xero, and paid ones ca
   await page.getByText("Extra work", { exact: true }).click();
   await page.getByLabel("Amount before VAT (£)").fill("50");
   await page.getByLabel("VAT rate (%)").fill("20");
-  await page.getByLabel("Description").fill("Raised by mistake");
+  await page.getByLabel("Description").fill("Duplicate to delete");
   await page.getByLabel(/Email it to the customer now/).uncheck();
   await page.getByRole("button", { name: "Raise invoice" }).click();
-  const row = page.getByTestId("invoice-row").filter({ hasText: "Raised by mistake" });
+  const row = page.getByTestId("invoice-row").filter({ hasText: "Duplicate to delete" });
   const number = (await row.locator("p").first().textContent())!.match(/\S+-INV-\d+/)![0];
   await expect.poll(() => Boolean(byNumber(number)), { timeout: 20_000 }).toBe(true);
 
@@ -99,6 +99,6 @@ test("delete an invoice raised by mistake; it's voided in Xero, and paid ones ca
   const confirm = page.getByRole("alertdialog", { name: `Delete invoice ${number}?` });
   await expect(confirm).toContainText("voided if it's approved");
   await confirm.getByRole("button", { name: "Yes, delete invoice" }).click();
-  await expect(page.getByTestId("invoice-row").filter({ hasText: "Raised by mistake" })).toHaveCount(0);
+  await expect(page.getByTestId("invoice-row").filter({ hasText: "Duplicate to delete" })).toHaveCount(0);
   expect(byNumber(number)![1].status).toBe("VOIDED");
 });
