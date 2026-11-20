@@ -1,12 +1,13 @@
 "use client";
 
+import { Trash2 } from "lucide-react";
 import { formatPence, INVOICE_KIND_LABELS, planInvoice, parsePence, type InvoiceKind, type InvoiceLike, type QuoteTotals } from "@goinstall/core";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { ActionForm, FormMessage, SubmitButton, type FormState } from "@/components/forms";
 import { Button } from "@/components/ui/button";
 import { Field, Input, Textarea } from "@/components/ui/input";
-import { createInvoiceAction, emailInvoiceAction, recordPaymentAction, voidInvoiceAction } from "@/lib/actions/invoices";
+import { createInvoiceAction, deleteInvoiceAction, emailInvoiceAction, recordPaymentAction, voidInvoiceAction } from "@/lib/actions/invoices";
 import { syncInvoiceAction } from "@/lib/actions/xero";
 import { cn } from "@/lib/utils";
 
@@ -168,6 +169,55 @@ export function InvoiceActions({ invoice }: { invoice: { id: string; number: str
           </Field>
           <SubmitButton size="sm">Mark paid</SubmitButton>
         </ActionForm>
+      )}
+      <FormMessage state={state} />
+    </div>
+  );
+}
+
+/**
+ * Delete an unpaid invoice (admins). A second, explicit confirmation says
+ * what happens, including in Xero.
+ */
+export function DeleteInvoice({ invoice }: { invoice: { id: string; number: string; inXero: boolean } }) {
+  const router = useRouter();
+  const { pending, state, run } = useRun();
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="flex flex-col gap-2">
+      {!open ? (
+        <Button type="button" size="sm" variant="ghost" className="text-red-700 hover:bg-red-50 hover:text-red-800" onClick={() => setOpen(true)} aria-label={`Delete ${invoice.number}`}>
+          <Trash2 className="size-4" aria-hidden /> Delete
+        </Button>
+      ) : (
+        <div role="alertdialog" aria-labelledby={`delinv-${invoice.id}`} aria-describedby={`delinv-${invoice.id}-desc`} className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
+          <p id={`delinv-${invoice.id}`} className="font-semibold text-red-900">
+            Delete invoice {invoice.number}?
+          </p>
+          <p id={`delinv-${invoice.id}-desc`} className="text-sm text-red-900">
+            It&apos;s removed from the project and its pay link stops working.{invoice.inXero ? " In Xero it's deleted if it's a draft, or voided if it's approved." : ""} The number isn&apos;t reused. This can&apos;t be undone.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              size="sm"
+              className="bg-red-700 text-white hover:bg-red-800"
+              disabled={pending}
+              onClick={() =>
+                run(async () => {
+                  const r = await deleteInvoiceAction(invoice.id);
+                  router.refresh();
+                  return r;
+                })
+              }
+            >
+              {pending ? "Deleting…" : "Yes, delete invoice"}
+            </Button>
+            <Button type="button" size="sm" variant="outline" disabled={pending} onClick={() => setOpen(false)}>
+              Keep it
+            </Button>
+          </div>
+        </div>
       )}
       <FormMessage state={state} />
     </div>

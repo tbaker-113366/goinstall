@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { invoiceSummary, isOverdue, planInvoice, quoteVatShare, vatLines } from "./invoicing";
+import { canDeleteInvoice, invoiceSummary, isOverdue, planInvoice, quoteVatShare, vatLines } from "./invoicing";
 
 // £12,000 including £2,000 VAT, 25% deposit.
 const quote = { totalPence: 1_200_000, vatPence: 200_000, depositPence: 300_000 };
@@ -63,5 +63,15 @@ describe("vatLines", () => {
   it("uses one line at the invoice's own rate for extra work or a single-rate quote", () => {
     expect(vatLines({ amountPence: 12_000, vatPence: 2_000 }, null)).toEqual([{ rate: 20, netPence: 10_000, vatPence: 2_000 }]);
     expect(vatLines({ amountPence: 5_000, vatPence: 0 }, [{ rate: 0, netPence: 9_000 }])).toEqual([{ rate: 0, netPence: 5_000, vatPence: 0 }]);
+  });
+});
+
+describe("canDeleteInvoice", () => {
+  it("allows unpaid open or void invoices and refuses ones with money against them", () => {
+    expect(canDeleteInvoice({ status: "open", paymentsPence: 0, pendingPayments: 0 }).ok).toBe(true);
+    expect(canDeleteInvoice({ status: "void", paymentsPence: 0, pendingPayments: 0 }).ok).toBe(true);
+    expect(canDeleteInvoice({ status: "paid", paymentsPence: 10_000, pendingPayments: 0 }).ok).toBe(false);
+    expect(canDeleteInvoice({ status: "open", paymentsPence: 5_000, pendingPayments: 0 }).ok).toBe(false);
+    expect(canDeleteInvoice({ status: "open", paymentsPence: 0, pendingPayments: 1 }).ok).toBe(false);
   });
 });

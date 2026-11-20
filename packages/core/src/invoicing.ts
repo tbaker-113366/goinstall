@@ -110,6 +110,17 @@ export function planInvoice(
   }
 }
 
+/**
+ * Whether an invoice can be deleted outright: only while no money has been
+ * taken against it (paid, part-paid or a card payment in progress). Paid
+ * invoices are kept for the company's accounts.
+ */
+export function canDeleteInvoice(inv: { status: string; paymentsPence: number; pendingPayments: number }): { ok: true } | { ok: false; error: string } {
+  if (inv.status === "paid" || inv.paymentsPence > 0) return { ok: false, error: "It has a payment recorded against it, so it's kept for your accounts." };
+  if (inv.pendingPayments > 0) return { ok: false, error: "A card payment for it is in progress. Try again once it has finished." };
+  return { ok: true };
+}
+
 /** Open and past its due date (dates as YYYY-MM-DD in UK time). */
 export function isOverdue(inv: { status: string; dueDate: string | null }, today: string): boolean {
   return inv.status === "open" && Boolean(inv.dueDate) && inv.dueDate! < today;

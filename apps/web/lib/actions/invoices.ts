@@ -1,7 +1,7 @@
 "use server";
 
-import { formatPence, parsePence, planInvoice, type InvoicePlan } from "@goinstall/core";
-import { syncToXeroLater } from "@/lib/xero";
+import { canDeleteInvoice, formatPence, parsePence, planInvoice, type InvoicePlan } from "@goinstall/core";
+import { removeInvoiceFromXero, syncToXeroLater } from "@/lib/xero";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import { asUser } from "@/lib/auth";
@@ -181,6 +181,39 @@ export async function voidInvoiceAction(invoiceId: string): Promise<ActionResult
     refresh(inv.project_id);
     return { message: `Invoice ${inv.number} voided.` };
   });
+}
+
+/**
+ * Delete an invoice outright (admins only), e.g. one raised by mistake. Only
+ * while nothing has been paid against it; it's removed from Xero as well
+ * (deleted if a draft there, voided if approved).
+ */
+export async function deleteInvoiceAction(invoiceId: string): Promise<ActionResult> {
+  if (!uuid.safeParse(invoiceId).success) return { error: "Invoice not found" };
+  return asUser(
+    async (tx, session) => {
+      const inv = await tx.selectFrom("invoices").select(["id", "project_id", "number", "status", "xero_invoice_id"]).where("id", "=", invoiceId).executeTakeFirst();
+      if (!inv) return { error: "Invoice not found" };
+      const pays = await tx.selectFrom("payments").select(["status", "amount_pence"]).where("invoice_id", "=", inv.id).where("status", "in", ["succeeded", "pending"]).execute();
+      const check = canDeleteInvoice({
+        status: inv.status,
+        paymentsPence: pays.filter((p) => p.status === "succeeded").reduce((n, p) => n + Number(p.amount_pence), 0),
+        pendingPayments: pays.filter((p) => p.status === "pending").length,
+      });
+      if (!check.ok) return { error: `${inv.number} can't be deleted. ${check.error}` };
+      let note: string | undefined;
+      if (inv.xero_invoice_id) {
+        const x = await removeInvoiceFromXero(session.companyId, inv.xero_invoice_id);
+        if (!x.ok) return { error: `${inv.number} wasn't deleted. ${x.error}` };
+        note = x.note;
+      }
+      await tx.deleteFrom("invoices").where("id", "=", inv.id).execute();
+      await tx.insertInto("activity_log").values({ project_id: inv.project_id, event: "invoice_deleted", payload: { number: inv.number } }).execute();
+      refresh(inv.project_id);
+      return { message: `Invoice ${inv.number} deleted.${note ? ` ${note}` : ""}` };
+    },
+    ["admin"],
+  );
 }
 
 /** Email the balance invoice again with a fresh pay link (the old link stops working). */

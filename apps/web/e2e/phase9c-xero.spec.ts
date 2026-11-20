@@ -75,3 +75,30 @@ test("connect Xero, send invoices with payments, and read a payment back from Xe
   await page.getByRole("button", { name: "Check Xero for payments" }).click();
   await expect(page.getByText("No new payments in Xero.")).toBeVisible();
 });
+
+test("delete an invoice raised by mistake; it's voided in Xero, and paid ones can't be deleted", async ({ page }) => {
+  await signInAs(page, "Alex Morgan");
+  await page.goto("/invoices?show=all");
+  await page.getByRole("row", { name: /Grace Okafor/ }).first().getByRole("link").first().click();
+  await page.waitForURL(/\/projects\/[0-9a-f-]{36}\/invoices$/);
+  // Paid invoices have no Delete.
+  const paid = page.getByTestId("invoice-row").filter({ hasText: "Paid" }).first();
+  await expect(paid.getByRole("button", { name: /^Delete / })).toHaveCount(0);
+
+  await page.getByText("Extra work", { exact: true }).click();
+  await page.getByLabel("Amount before VAT (£)").fill("50");
+  await page.getByLabel("VAT rate (%)").fill("20");
+  await page.getByLabel("Description").fill("Raised by mistake");
+  await page.getByLabel(/Email it to the customer now/).uncheck();
+  await page.getByRole("button", { name: "Raise invoice" }).click();
+  const row = page.getByTestId("invoice-row").filter({ hasText: "Raised by mistake" });
+  const number = (await row.locator("p").first().textContent())!.match(/\S+-INV-\d+/)![0];
+  await expect.poll(() => Boolean(byNumber(number)), { timeout: 20_000 }).toBe(true);
+
+  await row.getByRole("button", { name: `Delete ${number}` }).click();
+  const confirm = page.getByRole("alertdialog", { name: `Delete invoice ${number}?` });
+  await expect(confirm).toContainText("voided if it's approved");
+  await confirm.getByRole("button", { name: "Yes, delete invoice" }).click();
+  await expect(page.getByTestId("invoice-row").filter({ hasText: "Raised by mistake" })).toHaveCount(0);
+  expect(byNumber(number)![1].status).toBe("VOIDED");
+});

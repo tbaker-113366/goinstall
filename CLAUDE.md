@@ -66,7 +66,9 @@ design rules: never invent rule values).
   test results, office uploads, paperwork, generate and send the pack).
 - Invoices: a project Invoices tab (and an Invoices page across projects)
   once the quote is accepted: deposit, stage payments, balance and extra
-  work; PDF, email with pay link, record payment, void.
+  work; PDF, email with pay link, record payment, void. Admins can delete
+  an invoice with nothing paid against it (deleted in Xero if a draft there,
+  voided if approved); paid invoices are kept.
 - Electrical test results: per distribution board, the fields of the EIC
   continuation sheet (circuit details and test results); installers fill
   them in the app, the office can edit; values are text, nothing pre-filled.

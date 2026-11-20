@@ -240,3 +240,23 @@ export function syncToXeroLater(companyId: string, invoiceId: string) {
     await syncInvoiceToXero(companyId, invoiceId).catch(() => undefined);
   });
 }
+
+/**
+ * Before an invoice is deleted here: take it out of Xero too. Drafts are
+ * deleted there; approved ones are voided (Xero keeps approved invoices).
+ * Refuses if Xero shows money paid against it.
+ */
+export async function removeInvoiceFromXero(companyId: string, xeroInvoiceId: string): Promise<{ ok: true; note?: string } | { ok: false; error: string }> {
+  const conn = await xeroConnection(companyId).catch((e) => ({ error: message(e) }) as const);
+  if (!conn) return { ok: true, note: "Xero isn't connected now, so remove it there by hand." };
+  if ("error" in conn) return { ok: false, error: `Couldn't reach Xero: ${conn.error}. Try again, or void the invoice instead.` };
+  try {
+    const [state] = await conn.client.invoices([xeroInvoiceId]);
+    if (!state || state.status === "DELETED" || state.status === "VOIDED") return { ok: true };
+    if (state.status === "PAID" || state.amountPaidPence > 0) return { ok: false, error: "Xero shows a payment against it, so it's kept. Remove the payment in Xero first." };
+    await conn.client.voidInvoice(xeroInvoiceId, state.status === "DRAFT" || state.status === "SUBMITTED");
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: `Xero didn't accept the change: ${message(e)}. Try again, or void the invoice instead.` };
+  }
+}

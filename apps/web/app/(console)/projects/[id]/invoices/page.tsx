@@ -3,7 +3,7 @@ import { FileText } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { z } from "zod";
-import { InvoiceActions, NewInvoiceForm, XeroStatus } from "@/components/invoice-client";
+import { DeleteInvoice, InvoiceActions, NewInvoiceForm, XeroStatus } from "@/components/invoice-client";
 import { InvoiceStatus } from "@/components/invoice-status";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -15,7 +15,7 @@ export const metadata = { title: "Invoices" };
 export default async function ProjectInvoicesPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
   if (!z.uuid().safeParse(id).success) notFound();
-  const data = await asUser(async (tx) => {
+  const data = await asUser(async (tx, session) => {
     const project = await tx
       .selectFrom("projects as p")
       .innerJoin("contacts as c", (j) => j.onRef("c.id", "=", "p.contact_id").onRef("c.company_id", "=", "p.company_id"))
@@ -35,7 +35,7 @@ export default async function ProjectInvoicesPage({ params }: { params: Promise<
       tx.selectFrom("invoices").select(["id", "number", "kind", "status", "description", "amount_pence", "vat_pence", "issued_at", "due_date", "paid_at", "sent_at", "proposal_id", "xero_invoice_id", "xero_error", "xero_synced_at"]).where("project_id", "=", id).orderBy("issued_at").execute(),
     ]);
     const xero = await tx.selectFrom("integrations").select("status").where("provider", "=", "xero").where("user_id", "is", null).where("status", "=", "connected").executeTakeFirst();
-    return { project, quote, invoices, xero: Boolean(xero) };
+    return { project, quote, invoices, xero: Boolean(xero), admin: session.role === "admin" };
   });
   if (!data) notFound();
   const { project, quote, invoices, xero } = data;
@@ -100,6 +100,7 @@ export default async function ProjectInvoicesPage({ params }: { params: Promise<
                             PDF
                           </a>
                           <InvoiceActions invoice={{ id: i.id, number: i.number, status: i.status, amountPence: i.amountPence, sent: Boolean(i.sent_at) }} />
+                          {data.admin && i.status !== "paid" && <DeleteInvoice invoice={{ id: i.id, number: i.number, inXero: Boolean(i.xero_invoice_id) }} />}
                         </div>
                         {xero && i.status !== "draft" && (
                           <XeroStatus invoiceId={i.id} number={i.number} inXero={Boolean(i.xero_invoice_id)} error={i.xero_error} />

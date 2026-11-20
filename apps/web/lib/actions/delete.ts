@@ -22,7 +22,7 @@ async function blockingInvoices(tx: Tx, projectIds: string[]) {
 
 function refusal(invoices: { number: string; status: string }[]) {
   const paid = invoices.some((i) => i.status === "paid");
-  return `It has invoices (${invoices.map((i) => i.number).join(", ")}), which are kept for your accounts. ${paid ? "Mark the project lost instead." : "Void them on the Invoices tab first, or mark the project lost instead."}`;
+  return `It has invoices (${invoices.map((i) => i.number).join(", ")}), which are kept for your accounts. ${paid ? "Mark the project lost instead." : "Delete or void them on the Invoices tab first, or mark the project lost instead."}`;
 }
 
 /** The stored files under these projects, removed from storage once the rows are gone. */
