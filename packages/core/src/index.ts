@@ -20,3 +20,4 @@ export * from "./proposal-survey";
 export * from "./test-results";
 export * from "./invoicing";
 export * from "./proposal-template";
+export * from "./tasks";

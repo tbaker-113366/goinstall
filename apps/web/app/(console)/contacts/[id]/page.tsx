@@ -9,6 +9,8 @@ import { ActionForm, SubmitButton } from "@/components/forms";
 import { Thread, THREAD_TABS, type ThreadTab } from "@/components/thread";
 import { buttonVariants } from "@/components/ui/button";
 import { DeleteRecord } from "@/components/delete-button";
+import { TasksCard } from "@/components/tasks";
+import { listTasks, taskStaff } from "@/lib/task-list";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { addProjectAction, updateContactAction } from "@/lib/actions/crm";
 import { withService } from "@goinstall/db";
@@ -49,7 +51,9 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
         .orderBy("name")
         .execute(),
     ]);
-    return { contact, projects, timeline, staff, sources, templates, isAdmin: session.role === "admin" };
+    const office = session.role === "admin" || session.role === "office";
+    const tasks = office ? { rows: await listTasks(tx, { contactId: id }), staff: await taskStaff(tx), me: session.userId } : null;
+    return { contact, projects, timeline, staff, sources, templates, isAdmin: session.role === "admin", tasks };
   });
   if (!data) notFound();
   // The add-on's number (billing rows are admin-only, so read for this company server-side).
@@ -124,6 +128,7 @@ export default async function ContactPage({ params, searchParams }: { params: Pr
               </details>
             </CardContent>
           </Card>
+          {data.tasks && <TasksCard tasks={data.tasks.rows} staff={data.tasks.staff} me={data.tasks.me} link={{ contactId: contact.id }} />}
 
           <Card>
             <CardHeader>

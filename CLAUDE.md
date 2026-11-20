@@ -72,6 +72,10 @@ design rules: never invent rule values).
 - Electrical test results: per distribution board, the fields of the EIC
   continuation sheet (circuit details and test results); installers fill
   them in the app, the office can edit; values are text, nothing pre-filled.
+- Tasks: to-dos with a due time and reminder for admins and office staff
+  (Tasks page, and a Tasks card on contacts and projects). Reminders go in
+  the app and by email (Settings › Notifications). Supabase pg_cron calls
+  `/api/cron/tasks` every 5 minutes (Vercel Hobby crons are daily only).
 - Sign-up: production runs with `SIGNUP_EMAIL_CONFIRMATION=off` for now
   (internal use): accounts are created confirmed and signed straight in.
   Remove it before opening sign-ups to other installers.

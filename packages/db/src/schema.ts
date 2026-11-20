@@ -929,6 +929,24 @@ export interface Surveys {
   updated_at: Generated<Timestamp>;
 }
 
+export interface Tasks {
+  assigned_to: string;
+  company_id: Generated<string>;
+  contact_id: string | null;
+  created_at: Generated<Timestamp>;
+  created_by: Generated<string | null>;
+  done_at: Timestamp | null;
+  done_by: string | null;
+  due_at: Timestamp | null;
+  id: Generated<string>;
+  notes: string | null;
+  project_id: string | null;
+  remind_at: Timestamp | null;
+  reminded_at: Timestamp | null;
+  title: string;
+  updated_at: Generated<Timestamp>;
+}
+
 export interface TeamMessageReads {
   company_id: Generated<string>;
   created_at: Generated<Timestamp>;
@@ -1023,6 +1041,7 @@ export interface DB {
   survey_fields: SurveyFields;
   survey_questions: SurveyQuestions;
   surveys: Surveys;
+  tasks: Tasks;
   team_message_reads: TeamMessageReads;
   team_messages: TeamMessages;
   teams: Teams;

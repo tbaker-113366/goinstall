@@ -7,6 +7,8 @@ import { StageControls } from "@/components/stage-controls";
 import { Thread } from "@/components/thread";
 import { Avatar } from "@/components/domain";
 import { DeleteRecord } from "@/components/delete-button";
+import { TasksCard } from "@/components/tasks";
+import { listTasks, taskStaff } from "@/lib/task-list";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Field, Input, Select, Textarea } from "@/components/ui/input";
 import { addNoteAction, updateProjectAction, updateWorkDescriptionAction } from "@/lib/actions/crm";
@@ -49,7 +51,9 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
       .executeTakeFirst();
     if (!project) return null;
     const [timeline, staff] = await Promise.all([contactTimeline(tx, project.contact_id, project.id), listStaff(tx)]);
-    return { project, timeline, staff, isAdmin: session.role === "admin", profit: await projectProfit(tx, project.id) };
+    const office = session.role === "admin" || session.role === "office";
+    const tasks = office ? { rows: await listTasks(tx, { projectId: project.id }), staff: await taskStaff(tx), me: session.userId } : null;
+    return { project, timeline, staff, isAdmin: session.role === "admin", profit: await projectProfit(tx, project.id), tasks };
   });
   if (!data) notFound();
   const { project: p, timeline, staff } = data;
@@ -263,6 +267,7 @@ export default async function ProjectOverviewPage({ params }: { params: Promise<
               </details>
             </CardContent>
           </Card>
+          {data.tasks && <TasksCard tasks={data.tasks.rows} staff={data.tasks.staff} me={data.tasks.me} link={{ projectId: p.id }} />}
           {data.isAdmin && (
             <DeleteRecord
               kind="project"

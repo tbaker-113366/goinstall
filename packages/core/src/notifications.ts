@@ -34,6 +34,8 @@ export const NOTIFICATION_EVENTS = [
   { key: "kit_issue", audience: "internal", label: "Installer reported missing or damaged kit", to: "Project owner", channels: ["in_app", "email", "sms"], defaults: ["in_app", "email"] },
   { key: "job_completed", audience: "internal", label: "Install completed in the app", to: "Project owner", channels: ["in_app", "email", "sms"], defaults: ["in_app"] },
   { key: "team_message", audience: "internal", label: "New message about a job (office ↔ installers)", to: "Installers on the job, or the project owner", channels: ["in_app", "email", "sms"], defaults: ["in_app"] },
+  { key: "task_reminder", audience: "internal", label: "Task reminder", to: "The person the task is for", channels: ["in_app", "email", "sms"], defaults: ["in_app", "email"] },
+  { key: "task_assigned", audience: "internal", label: "Someone gave you a task", to: "The person the task is for", channels: ["in_app", "email", "sms"], defaults: ["in_app"] },
   { key: "customer_reply", audience: "internal", label: "Customer replied by text", to: "Project owner", channels: ["in_app", "email", "sms"], defaults: ["in_app"] },
   // External: the customer.
   { key: "survey_reminder", audience: "external", label: "Reminder to finish the online survey", to: "Customer", channels: ["email", "sms"], defaults: ["email"] },
@@ -204,6 +206,16 @@ export function notificationText(key: string, d: MessageData): { title: string; 
       };
     case "team_message":
       return { title: `Message from ${d.installer ?? "the team"}${site}`, body: d.detail ?? "", sms: `GoInstall: new message from ${d.installer ?? "the team"}${site}.` };
+    case "task_reminder": {
+      const about = d.customerName ? ` (${d.customerName}${site})` : "";
+      const task = d.detail ?? "A task";
+      return { title: `Reminder: ${task}`, body: `${task}${about}${d.when ? `, due ${d.when}` : ""}.`, sms: `GoInstall reminder: ${task}${d.when ? `, due ${d.when}` : ""}.` };
+    }
+    case "task_assigned": {
+      const about = d.customerName ? ` (${d.customerName}${site})` : "";
+      const task = d.detail ?? "a task";
+      return { title: `New task: ${task}`, body: `${d.installer ?? "Someone"} gave you a task: ${task}${about}${d.when ? `, due ${d.when}` : ""}.`, sms: `GoInstall: new task from ${d.installer ?? "the office"}: ${task}.` };
+    }
     case "customer_reply":
       return { title: `Text from the customer${site}`, body: d.detail ?? "The customer replied by text.", sms: `GoInstall: customer text${site}.` };
     case "survey_reminder":

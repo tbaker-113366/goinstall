@@ -43,6 +43,12 @@ try {
   // A new database also needs the shared product library (refresh it with load-library).
   const { rows } = await client.query<{ n: string }>("select count(*) as n from public.product_library");
   if (Number(rows[0]!.n) === 0) console.log(`migrate: ${await loadProductLibrary(client)} library products loaded`);
+  // The app's address, for the database's 5-minute task reminder check.
+  const site = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (site && /^https:\/\//.test(site)) {
+    await client.query("insert into private.app_settings (key, value) values ('site_url', $1) on conflict (key) do update set value = excluded.value, updated_at = now()", [site.replace(/\/$/, "")]);
+    console.log(`migrate: task reminders will call ${site}`);
+  }
 } finally {
   await client.end();
 }
