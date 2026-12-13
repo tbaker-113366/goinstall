@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 import type { AddressParts, AddressSuggestion } from "@goinstall/integrations";
 import { asUser, requireSession } from "@/lib/auth";
+import { fetchSunlight, type StoredSunlight } from "@/lib/sunlight";
 import { aerialWidthM, googleMaps, roofData, segmentsFromInsights, type DesignSegment } from "@/lib/site";
 
 const querySchema = z.string().trim().min(2, "Enter a postcode or address").max(120);
@@ -74,5 +75,27 @@ export async function relocateSiteAction(
     if (opts.roof === false) return { position: at, aerialWidthM: aerialWidthM(at.lat) };
     const roof = await roofData(tx, projectId, at);
     return { position: at, aerialWidthM: aerialWidthM(at.lat), roofStatus: roof.status, segments: roof.insights ? segmentsFromInsights(roof.insights, at) : [] };
+  });
+}
+
+const boundsSchema = z.object({ minX: z.number().finite(), minY: z.number().finite(), maxX: z.number().finite(), maxY: z.number().finite() });
+
+/**
+ * Google's sunlight map for the roofs on the plan (one billed Solar API call,
+ * kept for up to 30 days), for colouring panels by how much sun they get.
+ */
+export async function loadSunlightAction(projectId: string, bounds: { minX: number; minY: number; maxX: number; maxY: number }): Promise<{ error?: string; sunlight?: StoredSunlight }> {
+  if (!z.uuid().safeParse(projectId).success) return { error: "Project not found" };
+  const b = boundsSchema.safeParse(bounds);
+  if (!b.success) return { error: "Draw the roof first." };
+  return asUser(async (tx) => {
+    const project = await tx.selectFrom("projects").select(["lat", "lng"]).where("id", "=", projectId).executeTakeFirst();
+    if (!project) return { error: "Project not found" };
+    if (project.lat == null || project.lng == null) return { error: "Find the site on the map first." };
+    const r = await fetchSunlight(tx, projectId, { lat: project.lat, lng: project.lng }, b.data);
+    if (r.status === "ok") return { sunlight: r.sunlight };
+    if (r.status === "not_configured") return { error: "The sunlight map needs the Google Maps key (GOOGLE_MAPS_API_KEY)." };
+    if (r.status === "no_coverage") return { error: "Google has no sunlight map for this address yet." };
+    return { error: `Google refused the sunlight map: ${"error" in r ? r.error : "unknown error"}. Check the Solar API is enabled on the server key.` };
   });
 }

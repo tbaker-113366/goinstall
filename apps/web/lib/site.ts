@@ -1,6 +1,7 @@
 import "server-only";
 import { createGoogleMapsClient, metresPerPixel, toLocalMetres, type BuildingInsights, type GoogleMapsClient, type LatLng } from "@goinstall/integrations";
 import { sql, type Tx } from "@goinstall/db";
+import { latLngToUtm } from "@goinstall/core";
 
 /** Aerial image zoom; at UK latitudes one 640 px tile is roughly 55 m across. */
 export const AERIAL_ZOOM = 20;
@@ -17,6 +18,18 @@ const fakeGoogle: GoogleMapsClient = {
     parts: { line1: "18 Rotherfield Road", line2: "", town: "Bristol", county: "", postcode: "BS3 1AA" },
   }),
   buildingInsights: async () => ({ status: "no_coverage", raw: {} }),
+  // A made-up sunlight map: roof within 10 m of the centre, sunnier to the east.
+  sunlightLayers: async (at, radiusM) => {
+    const { e, n } = latLngToUtm(at.lat, at.lng, 30);
+    const px = 0.25;
+    const size = Math.ceil((radiusM * 2) / px);
+    const left = e - radiusM;
+    const top = n + radiusM;
+    const flux = Array.from({ length: size * size }, (_, i) => 700 + ((i % size) / size) * 400);
+    const mask = Array.from({ length: size * size }, (_, i) => (Math.abs((i % size) * px - radiusM) < 10 && Math.abs(Math.floor(i / size) * px - radiusM) < 10 ? 1 : 0));
+    const band = { width: size, height: size, left, top, pixelWidth: px, pixelHeight: px, epsg: 32630 };
+    return { status: "ok", flux: { ...band, values: flux }, mask: { ...band, values: mask }, imageryDate: "2024-06-03", imageryQuality: "HIGH" };
+  },
   staticMapUrl: () => "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
 };
 

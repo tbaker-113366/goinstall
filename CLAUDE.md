@@ -90,6 +90,11 @@ design rules: never invent rule values).
   `XERO_CLIENT_SECRET` and `INTEGRATION_TOKEN_KEY`; granular scopes
   (`XERO_SCOPES` overrides them).
 
+- Solar designer sunlight: "Sunlight per panel" colours and labels each
+  panel (yearly kWh, % of the best roof spot) from Google's annual flux map
+  (Solar API dataLayers, one billed call per project, kept 30 days). It's a
+  guide for placing panels; quote figures stay on the MCS method.
+
 ## Environments
 
 - Staging: Vercel `goinstall-staging` (functions in Dublin, `dub1`) on the

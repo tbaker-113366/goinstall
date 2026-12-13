@@ -33,7 +33,7 @@ wins.
 | 3 | `products` | Company catalogue: category, make, model, specs JSON, sell price, datasheet PDF and photo (`datasheet_file_id`, `photo_file_id`, shown on proposals) |
 | 3 | `suppliers` | Connection type, credentials reference, last sync |
 | 3 | `supplier_products` | Cost, stock, lead time and SKU per supplier per product (replaces `products.supplier_id` in the spec, so the Kit tab can compare suppliers) |
-| 3 | `roof_data_cache` | Google Solar API responses per project, so each billed call is made once |
+| 3 | `roof_data_cache` | Google Solar API responses per project, so each billed call is made once. `provider`: `google_solar` (building insights) or `google_solar_flux` (the annual sunlight map resampled to the plan grid, for per-panel sunlight; deleted after 30 days, Google's storage limit) (flux added in build) |
 | 3 | `solar_designs`, `ev_designs` | Append-only versions; one active per project (partial unique index); geometry as JSON. Solar designs also keep `site_markup` (equipment markers, cable runs, measurements on the plan) and `string_plan` (MPPT input per hand-wired string; panels carry their string number) (added in build) |
 | 3 | `product_library` | Shared reference products (no `company_id`; read by everyone signed in, written only by the loader). First source: the CEC PV module list via NREL SAM. `products.library_id` records where a catalogue product was copied from (added in build) |
 | 3 | `calc_tables` | Versioned MCS lookup and EV rule tables supplied by the business |

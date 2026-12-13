@@ -3,6 +3,7 @@
  * Solar API (buildingInsights) and Static Maps aerial images. The key stays server-side; images are proxied.
  * Solar API calls are billed, so callers cache responses per project.
  */
+import { fetchSunlightLayers, type SunlightLayers } from "./solar-layers";
 
 export interface LatLng {
   lat: number;
@@ -85,6 +86,8 @@ export interface GoogleMapsClient {
   autocomplete(input: string, sessionToken: string): Promise<AddressSuggestion[]>;
   placeLocation(placeId: string, sessionToken?: string): Promise<{ at: LatLng; address: string; parts: AddressParts } | null>;
   buildingInsights(at: LatLng): Promise<SolarLookup>;
+  /** Google's annual sunlight map and roof mask around a point (one billed call). */
+  sunlightLayers(at: LatLng, radiusM: number): Promise<SunlightLayers>;
   /** Satellite image URL including the key: fetch it server-side only. */
   staticMapUrl(center: LatLng, opts?: { zoom?: number; size?: number }): string;
 }
@@ -211,6 +214,9 @@ export function createGoogleMapsClient({ apiKey, fetch: fetchImpl = fetch }: { a
       if (res.status === 404 || body.error?.status === "NOT_FOUND") return { status: "no_coverage", raw: body };
       if (!res.ok) throw new Error(`Solar API: ${body.error?.message ?? res.status}`);
       return { status: "ok", insights: parseBuildingInsights(body), raw: body };
+    },
+    sunlightLayers(at, radiusM) {
+      return fetchSunlightLayers({ apiKey, fetch: fetchImpl }, at, radiusM);
     },
     staticMapUrl(center, { zoom = 20, size = 640 } = {}) {
       return `https://maps.googleapis.com/maps/api/staticmap?${new URLSearchParams({

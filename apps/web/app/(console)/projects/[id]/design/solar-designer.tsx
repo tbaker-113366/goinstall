@@ -3,6 +3,11 @@
 import {
   autoAssignStrings,
   autoFill,
+  decodeFluxValues,
+  panelFlux,
+  panelYearlyKwh,
+  sunColour,
+  type FluxGrid,
   CABLE_KINDS,
   CABLE_LABELS,
   cableLength,
@@ -36,7 +41,8 @@ import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "@/components/ui/input";
 import { saveSolarDesignAction, type SolarDesignPayload } from "@/lib/actions/design";
-import { relocateSiteAction } from "@/lib/actions/site";
+import { loadSunlightAction, relocateSiteAction } from "@/lib/actions/site";
+import type { StoredSunlight } from "@/lib/sunlight";
 import { AddressSearch } from "./address-search";
 import { cn, timeAgo } from "@/lib/utils";
 import { SitePlanCard, StringsCard, type PlanItem } from "./designer-cards";
@@ -70,6 +76,8 @@ export interface SolarDesignerProps {
   canSearch: boolean;
   /** Google's message when it refused the address or roof lookup (key, API or billing settings). */
   googleError?: string | null;
+  /** Google's sunlight map for this site, when loaded in the last 30 days. */
+  sunlight?: StoredSunlight | null;
   panels: CatalogueOption[];
   inverters: CatalogueOption[];
   batteries: CatalogueOption[];
@@ -138,6 +146,13 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const [hover, setHover] = useState<Point | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [shading, setShading] = useState(false);
+  const [sunOn, setSunOn] = useState(false);
+  const [sunData, setSunData] = useState<StoredSunlight | null>(props.sunlight ?? null);
+  const [sunLoading, setSunLoading] = useState(false);
+  const sunGrid = useMemo<(FluxGrid & { imageryDate: string | null }) | null>(
+    () => (sunData ? { ...sunData, values: decodeFluxValues(sunData.values) } : null),
+    [sunData],
+  );
   const [zoom, setZoom] = useState(1);
   const [message, setMessage] = useState<string | null>(null);
   const [save, setSave] = useState<{ state: "idle" | "saving" | "saved" | "error"; at: string | null; version: number | null; error?: string }>({
@@ -405,6 +420,8 @@ export function SolarDesigner(props: SolarDesignerProps) {
     setSearching(false);
     if (r.error || !r.position) return flash(r.error ?? "Nothing found.");
     setPosition(r.position);
+    setSunData(null);
+    setSunOn(false);
     setAerial({ url: `/api/maps/aerial/${props.projectId}?at=${r.position.lat.toFixed(6)},${r.position.lng.toFixed(6)}`, widthM: r.aerialWidthM! });
     setRoofStatus(r.roofStatus ?? "error");
     const found = r.segments ?? [];
@@ -416,6 +433,52 @@ export function SolarDesigner(props: SolarDesignerProps) {
       flash(`Moved to ${search.trim()} with ${found.length} roof face${found.length === 1 ? "" : "s"} from Google.`);
     } else flash(found.length ? `Moved to ${search.trim()}. Your roofs are kept.` : `Moved to ${search.trim()}. Google has no roof data here: use Draw roof.`);
   }
+
+  async function toggleSunlight(on: boolean) {
+    if (!on || sunData) return setSunOn(on);
+    if (!segments.length) return flash("Add a roof first: the sunlight map covers the roofs on the plan.");
+    const xs = segments.flatMap((s) => [s.origin.x - Math.max(s.width, s.depth), s.origin.x + Math.max(s.width, s.depth)]);
+    const ys = segments.flatMap((s) => [s.origin.y - Math.max(s.width, s.depth), s.origin.y + Math.max(s.width, s.depth)]);
+    setSunLoading(true);
+    const r = await loadSunlightAction(props.projectId, { minX: Math.min(...xs) - 2, minY: Math.min(...ys) - 2, maxX: Math.max(...xs) + 2, maxY: Math.max(...ys) + 2 });
+    setSunLoading(false);
+    if (r.error || !r.sunlight) return flash(r.error ?? "The sunlight map couldn't be loaded.");
+    setSunData(r.sunlight);
+    setSunOn(true);
+  }
+  const sunWatts = Number(panel?.specs.watts_peak) || 0;
+  /** Each panel's sunlight: flux (kWh/kW/yr), share of the best spot, yearly kWh. */
+  const panelSun = useMemo(() => {
+    if (!sunGrid || !sunOn) return null;
+    const out = new Map<string, { flux: number; share: number; kwh: number | null }>();
+    for (const s of segments)
+      s.panels.forEach((p, i) => {
+        const f = panelFlux(sunGrid, s, p);
+        if (f !== null) out.set(`${s.id}:${i}`, { flux: f, share: f / sunGrid.best, kwh: sunWatts ? panelYearlyKwh(f, sunWatts) : null });
+      });
+    return out;
+  }, [sunGrid, sunOn, segments, sunWatts]);
+  const sunSummary = useMemo(() => {
+    if (!panelSun || !panelSun.size) return null;
+    const v = [...panelSun.values()];
+    return { count: v.length, avgShare: v.reduce((a, b) => a + b.share, 0) / v.length, kwh: sunWatts ? v.reduce((a, b) => a + (b.kwh ?? 0), 0) : null, low: v.filter((x) => x.share < 0.8).length };
+  }, [panelSun, sunWatts]);
+  const heatmap = useMemo(() => {
+    if (!sunGrid || !sunOn || typeof document === "undefined") return null;
+    const c = document.createElement("canvas");
+    c.width = sunGrid.cols;
+    c.height = sunGrid.rows;
+    const ctx = c.getContext("2d");
+    if (!ctx) return null;
+    const img = ctx.createImageData(sunGrid.cols, sunGrid.rows);
+    sunGrid.values.forEach((v, i) => {
+      if (!v) return;
+      const [r, g, b] = sunColour(v / sunGrid.best).match(/\d+/g)!.map(Number);
+      img.data.set([r!, g!, b!, 200], i * 4);
+    });
+    ctx.putImageData(img, 0, 0);
+    return c.toDataURL();
+  }, [sunGrid, sunOn]);
 
   const useMap = Boolean(props.mapsBrowserKey && position && !mapError);
   // View for the static image: the aerial tile, or the area around the roofs on a plain grid.
@@ -477,6 +540,20 @@ export function SolarDesigner(props: SolarDesignerProps) {
             ))}
           </g>
         ))}
+      {heatmap && sunGrid && (
+        <image
+          href={heatmap}
+          x={sunGrid.x0}
+          y={sunGrid.y0}
+          width={sunGrid.cols * sunGrid.cell}
+          height={sunGrid.rows * sunGrid.cell}
+          preserveAspectRatio="none"
+          style={{ imageRendering: "pixelated" }}
+          opacity={0.75}
+          pointerEvents="none"
+          data-testid="sunlight-map"
+        />
+      )}
       {segments.map((s) => {
         const sel = s.id === selectedSeg;
         const sun = s.sunshineHours ? s.sunshineHours / maxSun : s.shadeFactor;
@@ -484,7 +561,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
           <g key={s.id} transform={segTransform(s)}>
             <polygon
               points={polygonOf(s).map((p) => `${p.x},${p.y}`).join(" ")}
-              fill={shading ? `rgba(220,104,3,${0.15 + (1 - sun) * 0.6})` : s.used ? "rgba(185,168,152,0.7)" : "rgba(185,168,152,0.4)"}
+              fill={sunOn && sunGrid ? "rgba(255,255,255,0.04)" : shading ? `rgba(220,104,3,${0.15 + (1 - sun) * 0.6})` : s.used ? "rgba(185,168,152,0.7)" : "rgba(185,168,152,0.4)"}
               stroke={sel ? "#0B7A62" : "#8b7b6c"}
               strokeWidth={sel ? 0.12 : 0.05}
               strokeDasharray={sel ? "0.35 0.2" : undefined}
@@ -502,6 +579,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
               const dragging = panelMove?.seg === s.id && panelMove.i === i;
               const by = dragging ? { dx: panelMove.to.x - panelMove.from.x, dy: panelMove.to.y - panelMove.from.y } : null;
               const fits = by ? movePanel(polygonOf(s), s.panels, i, by, { setback: setback ?? 0, obstructions: s.obstructions }) !== null : true;
+              const ps = panelSun?.get(`${s.id}:${i}`);
               return (
                 <g key={i} pointerEvents={live(tool === "select")}>
                   <rect
@@ -509,8 +587,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
                     y={by ? p.y + by.dy : p.y}
                     width={p.w}
                     height={p.h}
-                    fill="#1f2a44"
+                    fill={ps ? sunColour(ps.share) : "#1f2a44"}
                     opacity={dragging ? 0.8 : 1}
+                    data-sun={ps ? Math.round(ps.share * 100) : undefined}
                     stroke={!fits ? "#D92D20" : on ? "#ffffff" : p.s ? stringColour(p.s) : "#5b6b8c"}
                     strokeWidth={on || dragging ? 0.12 : p.s ? 0.09 : 0.03}
                     style={tool === "select" ? { cursor: dragging ? "grabbing" : "grab" } : undefined}
@@ -539,9 +618,22 @@ export function SolarDesigner(props: SolarDesignerProps) {
                     }}
                     onPointerCancel={() => setPanelMove(null)}
                   >
-                    <title>{`${s.label} panel ${i + 1}${p.s ? `, string ${p.s}` : ""}`}</title>
+                    <title>{`${s.label} panel ${i + 1}${p.s ? `, string ${p.s}` : ""}${ps ? `, ${Math.round(ps.share * 100)}% of the best spot${ps.kwh !== null ? `, about ${ps.kwh} kWh a year` : ""}` : ""}`}</title>
                   </rect>
-                  {p.s && (tool === "strings" || wired.strings.length > 1) && (
+                  {panelSun && !dragging && (
+                    // Undo the roof's slope squash so the label reads normally.
+                    <g transform={`translate(${p.x + p.w / 2} ${p.y + p.h / 2}) scale(1 ${1 / cosd(s.pitch)})`} pointerEvents="none">
+                      <text y={ps?.kwh != null ? -0.06 : 0.09} fontSize={Math.min(0.26, p.w / 4.2)} fontWeight={700} textAnchor="middle" fill="#1d2433">
+                        {ps ? (ps.kwh !== null ? `${ps.kwh} kWh` : `${Math.round(ps.share * 100)}%`) : "–"}
+                      </text>
+                      {ps?.kwh != null && (
+                        <text y={0.24} fontSize={Math.min(0.22, p.w / 5)} textAnchor="middle" fill="#1d2433">
+                          {Math.round(ps.share * 100)}%
+                        </text>
+                      )}
+                    </g>
+                  )}
+                  {!panelSun && p.s && (tool === "strings" || wired.strings.length > 1) && (
                     <text x={p.x + p.w / 2} y={p.y + p.h / 2 + 0.18} fontSize={0.5} fontWeight={700} textAnchor="middle" fill={stringColour(p.s)} pointerEvents="none">
                       {p.s}
                     </text>
@@ -714,6 +806,12 @@ export function SolarDesigner(props: SolarDesignerProps) {
           <label className="ml-auto inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
             <input type="checkbox" checked={shading} onChange={(e) => setShading(e.target.checked)} className="size-[18px] accent-[var(--primary)]" /> Shading
           </label>
+          {(props.canSearch || sunData) && (
+            <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
+              <input type="checkbox" checked={sunOn} disabled={sunLoading} onChange={(e) => void toggleSunlight(e.target.checked)} className="size-[18px] accent-[var(--primary)]" />
+              {sunLoading ? "Loading sunlight…" : "Sunlight per panel"}
+            </label>
+          )}
         </div>
 
         {tool !== "select" && (
@@ -898,6 +996,24 @@ export function SolarDesigner(props: SolarDesignerProps) {
           )}
         </div>
 
+        {sunOn && sunGrid && (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t bg-card px-4 py-2.5 text-[13px] text-ink-2" data-testid="sunlight-summary">
+            <span className="inline-flex items-center gap-2" aria-hidden>
+              <span className="text-xs text-muted-foreground">Shade</span>
+              <span className="h-2.5 w-24 rounded-full" style={{ background: `linear-gradient(90deg, ${sunColour(0.3)}, ${sunColour(0.6)}, ${sunColour(0.8)}, ${sunColour(1)})` }} />
+              <span className="text-xs text-muted-foreground">Best</span>
+            </span>
+            <span>
+              {sunSummary
+                ? `${sunSummary.count} panel${sunSummary.count === 1 ? "" : "s"} average ${Math.round(sunSummary.avgShare * 100)}% of the best spot${sunSummary.kwh !== null ? `, about ${sunSummary.kwh.toLocaleString("en-GB")} kWh a year before system losses` : ""}.`
+                : "Place panels to see how much sun each one gets."}
+              {sunSummary && sunSummary.low > 0 && ` ${sunSummary.low} get under 80%: try the orange areas.`}
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Google sunlight map{sunGrid.imageryDate ? ` (imagery ${new Date(sunGrid.imageryDate).toLocaleDateString("en-GB", { month: "long", year: "numeric" })})` : ""}: a guide for placing panels. The quote uses the MCS method.
+            </span>
+          </div>
+        )}
         {props.googleError && (
           <p role="alert" className="border-t bg-red-50 px-4 py-2.5 text-[13px] text-red-900">
             Google refused the lookup: {props.googleError}. Check that the server key has the Geocoding, Places (New), Solar and Maps Static APIs enabled, billing on, and no website restriction (Settings › Design rules › Check Google connection).

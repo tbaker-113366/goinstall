@@ -15,6 +15,7 @@ import { googleMaps,
   roofData,
   segmentsFromInsights,
 } from "@/lib/site";
+import { storedSunlight } from "@/lib/sunlight";
 import { surveyAnswers, surveyPhotos } from "@/lib/survey";
 import { cn } from "@/lib/utils";
 import { EnergyCard } from "./energy-card";
@@ -99,8 +100,10 @@ export default async function DesignPage({
         .executeTakeFirst(),
     );
     const energy = await loadEnergy(tx, id);
+    const sunlight = hasSolar && view === "solar" ? await storedSunlight(tx, id, position) : null;
     return {
       energy,
+      sunlight,
       project,
       position,
       googleError: geocodeError ?? roof?.error ?? null,
@@ -256,6 +259,7 @@ export default async function DesignPage({
           mapsBrowserKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || null}
           canSearch={Boolean(googleMaps())}
           googleError={data.googleError}
+          sunlight={data.sunlight}
           panels={byCat("panel")}
           inverters={byCat("inverter")}
           batteries={byCat("battery")}
