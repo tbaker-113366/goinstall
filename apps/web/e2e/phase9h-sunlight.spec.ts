@@ -29,7 +29,7 @@ test("panels are coloured and labelled by their sunlight", async ({ page }) => {
   await signInAs(page, "Alex Morgan");
   await page.goto("/contacts");
   await page.getByRole("link", { name: "Rachel Bennett" }).click();
-  await page.getByRole("link", { name: /8 Elm Close/ }).click();
+  await page.getByRole("link", { name: /8 Elm Close/ }).first().click();
   await page.waitForURL(/\/projects\/[0-9a-f-]{36}$/);
   await page.getByRole("navigation", { name: "Project sections" }).getByRole("link", { name: /Design$/ }).click();
   await page.waitForURL(/\/design$/);
@@ -43,7 +43,8 @@ test("panels are coloured and labelled by their sunlight", async ({ page }) => {
   // East panels get the best sun (445 W × 1000 kWh/kW = 445 kWh), west ones 70%.
   await expect(page.locator("rect[data-sun='100']").first()).toBeAttached();
   await expect(page.locator("rect[data-sun='70']").first()).toBeAttached();
-  await expect(page.getByText("445 kWh").first()).toBeVisible();
+  await expect(page.locator("svg text", { hasText: "445 kWh" }).first()).toBeVisible();
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/sunlight.png` });
   await expect(page.locator("title", { hasText: /panel \d+.*100% of the best spot, about 445 kWh a year/ }).first()).toBeAttached();
 
   // Off again: panels go back to the plain plan.
