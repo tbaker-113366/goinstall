@@ -11,7 +11,8 @@
       "bundleIdentifier": "io.goinstall.installer",
       "infoPlist": {
         "NSCameraUsageDescription": "Take photos of the install and scan serial numbers.",
-        "NSPhotoLibraryUsageDescription": "Attach photos of the install."
+        "NSPhotoLibraryUsageDescription": "Attach photos of the install.",
+        "ITSAppUsesNonExemptEncryption": false
       }
     },
     "android": {
