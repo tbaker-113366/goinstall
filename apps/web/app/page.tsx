@@ -155,7 +155,7 @@ export default async function HomePage() {
               </Link>
             ) : (
               <>
-                <Link href="/login" className="hidden h-10 items-center rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted sm:inline-flex">
+                <Link href="/login" className="inline-flex h-10 items-center rounded-md border border-input bg-card px-3 text-sm font-semibold text-ink-2 hover:bg-muted sm:border-transparent sm:bg-transparent">
                   Log in
                 </Link>
                 <Link href="/signup" className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-semibold text-white hover:bg-primary-hover">
