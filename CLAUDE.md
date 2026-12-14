@@ -94,6 +94,12 @@ design rules: never invent rule values).
   panel (yearly kWh, % of the best roof spot) from Google's annual flux map
   (Solar API dataLayers, one billed call per project, kept 30 days). It's a
   guide for placing panels; quote figures stay on the MCS method.
+- Solar designer drawing: roofs are drawn corner by corner on the photo
+  (gutter edge first, which sets the facing), then "Fill panels"; corners
+  can be dragged or moved with the arrow keys. Admins can pick a panel
+  straight from the product library. Full screen is remembered per device.
+  "3D view" shows Google's photorealistic 3D of the site to look at (needs
+  the Map Tiles API on the browser key); panels are placed on the plan only.
 
 ## Environments
 

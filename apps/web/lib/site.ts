@@ -132,6 +132,8 @@ export interface DesignSegment {
   /** Hip insets at the ridge ends, metres (0 for a gable). */
   insetLeft: number;
   insetRight: number;
+  /** Corners of a roof drawn point by point, on the roof plane; null for the rectangle/trapezoid. */
+  outline?: { x: number; y: number }[] | null;
   panels: { x: number; y: number; w: number; h: number }[];
   obstructions: { x: number; y: number; w: number; h: number; label: string }[];
   landscape: boolean;

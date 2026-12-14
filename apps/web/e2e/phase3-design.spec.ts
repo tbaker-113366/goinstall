@@ -43,12 +43,17 @@ test("design rules upload, solar auto-fill and MCS figure, EV cable sizing", asy
   await page.getByRole("navigation", { name: "Project sections" }).getByRole("link", { name: "Design", exact: true }).click();
   await page.waitForURL(/\/design$/);
 
+  // Draw the roof corner by corner: the gutter edge first (south side), then the ridge.
   await page.getByRole("button", { name: "Draw roof" }).click();
   const plan = page.getByRole("img", { name: /Roof plan/ });
   const box = (await plan.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+  // An empty plan shows 30 m square around the site centre.
+  const k = Math.min(box.width, box.height) / 30;
+  for (const [x, y] of [[-4, 2.05], [4, 2.05], [4, -2.05], [-4, -2.05]]) await page.mouse.click(box.x + box.width / 2 + x * k, box.y + box.height / 2 + y * k);
+  await page.getByRole("button", { name: "Finish roof" }).click();
+  await expect(page.getByRole("status").filter({ hasText: /Roof A added, facing south at 35°/ })).toBeVisible();
   // Pitch 35 sits between the table's 30 and 40: nearest-entry rule picks 30 (first of a tie).
-  await page.getByRole("toolbar", { name: "Design tools" }).getByRole("button", { name: "Auto-fill" }).click();
+  await page.getByRole("toolbar", { name: "Design tools" }).getByRole("button", { name: "Fill panels" }).click();
   await expect(page.getByRole("status").filter({ hasText: /12 panels placed/ })).toBeVisible();
   // 12 × 445 W = 5.34 kWp; × 1000 kWh/kWp × shade factor 1 = 5340 kWh.
   await expect(page.getByText("5.34 kWp")).toBeVisible();

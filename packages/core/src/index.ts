@@ -22,3 +22,4 @@ export * from "./invoicing";
 export * from "./proposal-template";
 export * from "./tasks";
 export * from "./solar-flux";
+export * from "./roof-faces";

@@ -1,7 +1,13 @@
 /// <reference types="google.maps" />
 "use client";
 
-import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefObject,
+} from "react";
 import { createPortal } from "react-dom";
 
 /** Half-width of the drawable plan around the site centre, metres. */
@@ -11,15 +17,18 @@ const R = 6378137;
 /** Plan metres (east, south of the centre) to a map position. */
 function fromLocal(centre: { lat: number; lng: number }, x: number, y: number) {
   return {
-    lat: centre.lat - ((y / (Math.PI * R)) * 180),
-    lng: centre.lng + ((x / (Math.PI * R * Math.cos((centre.lat * Math.PI) / 180))) * 180),
+    lat: centre.lat - (y / (Math.PI * R)) * 180,
+    lng:
+      centre.lng +
+      (x / (Math.PI * R * Math.cos((centre.lat * Math.PI) / 180))) * 180,
   };
 }
 
 let loading: Promise<void> | null = null;
 /** Load the Maps JavaScript API once per page. */
-function loadMaps(apiKey: string): Promise<void> {
-  if (typeof window === "undefined") return Promise.reject(new Error("No window"));
+export function loadMaps(apiKey: string): Promise<void> {
+  if (typeof window === "undefined")
+    return Promise.reject(new Error("No window"));
   if (window.google?.maps?.Map) return Promise.resolve();
   loading ??= new Promise<void>((resolve, reject) => {
     const cb = "__goinstallMapsReady";
@@ -86,7 +95,9 @@ export function PlanMap({
           streetViewControl: false,
           fullscreenControl: true,
           mapTypeControl: true,
-          mapTypeControlOptions: { mapTypeIds: ["satellite", "hybrid", "roadmap"] },
+          mapTypeControlOptions: {
+            mapTypeIds: ["satellite", "hybrid", "roadmap"],
+          },
           zoomControl: true,
           scaleControl: true,
           clickableIcons: false,
@@ -103,10 +114,21 @@ export function PlanMap({
         // map doesn't pan; the wheel and two-finger gestures always reach the map.
         const keep = (e: Event) => {
           if (e instanceof TouchEvent && e.touches.length > 1) return;
-          const onShape = e.target instanceof Element && e.target !== div && e.target.tagName.toLowerCase() !== "svg";
+          const onShape =
+            e.target instanceof Element &&
+            e.target !== div &&
+            e.target.tagName.toLowerCase() !== "svg";
           if (captureRef.current || onShape) e.stopPropagation();
         };
-        for (const type of ["pointerdown", "mousedown", "touchstart", "click", "dblclick", "contextmenu"]) div.addEventListener(type, keep);
+        for (const type of [
+          "pointerdown",
+          "mousedown",
+          "touchstart",
+          "click",
+          "dblclick",
+          "contextmenu",
+        ])
+          div.addEventListener(type, keep);
         class Plan extends google.maps.OverlayView {
           onAdd() {
             this.getPanes()!.overlayMouseTarget.appendChild(div);
@@ -114,8 +136,16 @@ export function PlanMap({
           draw() {
             const proj = this.getProjection();
             const c = centreRef.current;
-            const sw = proj.fromLatLngToDivPixel(new google.maps.LatLng(fromLocal(c, -PLAN_EXTENT_M, PLAN_EXTENT_M)))!;
-            const ne = proj.fromLatLngToDivPixel(new google.maps.LatLng(fromLocal(c, PLAN_EXTENT_M, -PLAN_EXTENT_M)))!;
+            const sw = proj.fromLatLngToDivPixel(
+              new google.maps.LatLng(
+                fromLocal(c, -PLAN_EXTENT_M, PLAN_EXTENT_M),
+              ),
+            )!;
+            const ne = proj.fromLatLngToDivPixel(
+              new google.maps.LatLng(
+                fromLocal(c, PLAN_EXTENT_M, -PLAN_EXTENT_M),
+              ),
+            )!;
             div.style.left = `${sw.x}px`;
             div.style.top = `${ne.y}px`;
             div.style.width = `${ne.x - sw.x}px`;
@@ -162,9 +192,15 @@ export function PlanMap({
             preserveAspectRatio="none"
             width="100%"
             height="100%"
-            className={capture ? "block touch-none select-none" : "block select-none"}
+            className={
+              capture ? "block touch-none select-none" : "block select-none"
+            }
             // Only the drawn shapes take the pointer in Select, so the map pans everywhere else.
-            style={{ pointerEvents: "none", overflow: "visible", cursor: capture ? "crosshair" : undefined }}
+            style={{
+              pointerEvents: "none",
+              overflow: "visible",
+              cursor: capture ? "crosshair" : undefined,
+            }}
             role="img"
             aria-label={label}
           >

@@ -30,6 +30,8 @@ const segmentSchema = z.object({
   depth: z.number().positive().max(30),
   insetLeft: z.number().min(0).max(30),
   insetRight: z.number().min(0).max(30),
+  /** Corners of a roof drawn point by point (roof-plane metres). */
+  outline: z.array(point).min(3).max(40).nullable().optional(),
   panels: z.array(rect.extend({ s: z.number().int().min(1).max(30).nullable().optional() })).max(200),
   obstructions: z.array(rect.extend({ label: z.string().max(40) })).max(30),
   landscape: z.boolean(),

@@ -4,6 +4,7 @@
  * and equipment markers, and the model behind the single line diagram.
  * Plan coordinates are metres east (x) and south (y) of the site centre.
  */
+import { facePolygon } from "./roof-faces";
 import { insidePolygon, layoutStrings, rectFits, stringLimits, type InverterSpecs, type Obstruction, type PanelSpecs, type Point } from "./solar";
 
 /** A placed panel on a roof plane; `s` is its string number (1-based) once wired. */
@@ -430,6 +431,8 @@ export interface PlanSegment {
   depth: number;
   insetLeft?: number;
   insetRight?: number;
+  /** Corners of a face drawn point by point, on the roof plane. */
+  outline?: readonly Point[] | null;
   used?: boolean;
   panels: readonly { x: number; y: number; w: number; h: number; s?: number | null }[];
   obstructions?: readonly { x: number; y: number; w: number; h: number; label?: string }[];
@@ -464,12 +467,7 @@ export function planGeometry(segments: readonly PlanSegment[]): PlanGeometry {
   ];
   const roofs = segments.map((s) => {
     const f = toPlan(s);
-    const outline = [
-      { x: s.insetLeft ?? 0, y: 0 },
-      { x: s.width - (s.insetRight ?? 0), y: 0 },
-      { x: s.width, y: s.depth },
-      { x: 0, y: s.depth },
-    ].map(f);
+    const outline = facePolygon(s).map(f);
     return {
       label: s.label,
       used: s.used ?? s.panels.length > 0,

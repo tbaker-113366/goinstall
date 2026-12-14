@@ -32,14 +32,18 @@ test("drag-fill, strings, markers, cable, measure and downloads", async ({ page 
 
   const tools = page.getByRole("toolbar", { name: "Design tools" });
   await tools.getByRole("button", { name: "Draw roof" }).click();
-  const empty = (await page.getByRole("img", { name: /Roof plan/ }).boundingBox())!;
-  await page.mouse.click(empty.x + empty.width / 2, empty.y + empty.height / 2);
+  // Corner by corner, gutter edge first; the last click on the first corner closes the roof.
+  const empty = planAt(page, { cx: 0, cy: 0, size: 30 });
+  for (const [x, y] of [[-4, 2.05], [4, 2.05], [4, -2.05], [-4, -2.05], [-4, 2.05]]) {
+    const p = await empty(x, y);
+    await page.mouse.click(p.x, p.y);
+  }
   await expect(page.getByRole("button", { name: /Roof A · south · 35° · 0 panels/ })).toBeVisible();
   // One 8 m × 5 m roof at the centre: the view is 24 m square around it.
   const at = planAt(page, { cx: 0, cy: 0, size: 24 });
 
   // Drag across the roof (35° pitch: 4.1 m deep on plan) to fill it.
-  await tools.getByRole("button", { name: "Panels" }).click();
+  await tools.getByRole("button", { name: "Panels", exact: true }).click();
   const from = await at(-3.9, -2);
   const to = await at(3.9, 2);
   await page.mouse.move(from.x, from.y);

@@ -1,5 +1,5 @@
 import "server-only";
-import { CABLE_LABELS, cableLength, distance, MARKER_CODES, MARKER_LABELS, type Point } from "@goinstall/core";
+import { CABLE_LABELS, cableLength, distance, facePolygon, MARKER_CODES, MARKER_LABELS, type Point } from "@goinstall/core";
 import { Circle, Document, G, Image, Line, Page, Polygon, Polyline, Rect, renderToBuffer, StyleSheet, Svg, Text, View } from "@react-pdf/renderer";
 import { CABLE_COLOURS, MARKER_COLOURS, stringColour } from "@/app/(console)/projects/[id]/design/plan-style";
 import type { DesignDoc, Segment } from "./design-docs";
@@ -25,12 +25,7 @@ const s = StyleSheet.create({
 
 const cosd = (deg: number) => Math.cos((deg * Math.PI) / 180) || 1;
 const segTransform = (sg: Segment) => `translate(${sg.origin.x} ${sg.origin.y}) rotate(${sg.azimuth - 180}) translate(${-sg.width / 2} ${(-sg.depth * cosd(sg.pitch)) / 2}) scale(1 ${cosd(sg.pitch)})`;
-const polygonOf = (sg: Segment) => [
-  { x: sg.insetLeft, y: 0 },
-  { x: sg.width - sg.insetRight, y: 0 },
-  { x: sg.width, y: sg.depth },
-  { x: 0, y: sg.depth },
-];
+const polygonOf = (sg: Segment) => facePolygon(sg);
 /** A roof-plane point in plan metres (the same transform as the designer). */
 function toPlan(sg: Segment, p: Point): Point {
   const x = p.x - sg.width / 2;

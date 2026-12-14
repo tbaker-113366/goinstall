@@ -309,3 +309,32 @@ export async function addFromLibraryAction(libraryId: string): Promise<ActionRes
     throw err;
   }
 }
+
+/**
+ * Pick a panel straight from the library while designing: copies it into the
+ * catalogue (or finds the copy already there) and returns its product id.
+ */
+export async function addPanelFromLibraryAction(libraryId: string): Promise<{ error?: string; productId?: string; note?: string }> {
+  if (!z.uuid().safeParse(libraryId).success) return { error: "Panel not found" };
+  try {
+    return await asUser(async (tx, session) => {
+      if (session.role !== "admin") return { error: "Only an admin can add a panel to the catalogue. Ask an admin, or choose one already in Settings › Products." };
+      const l = await tx.selectFrom("product_library").selectAll().where("id", "=", libraryId).executeTakeFirst();
+      if (!l) return { error: "Panel not found" };
+      const existing = await tx.selectFrom("products").select("id").where("library_id", "=", l.id).where("archived_at", "is", null).executeTakeFirst();
+      const s = l.specs as Record<string, unknown>;
+      const note = s.width_mm && s.height_mm ? undefined : "The library has no size for this panel: add its width and height under Settings › Products before placing it.";
+      if (existing) return { productId: existing.id, note };
+      const row = await tx
+        .insertInto("products")
+        .values({ category: l.category, name: l.name, make: l.make, model: l.model, specs: JSON.stringify(l.specs), library_id: l.id })
+        .returning("id")
+        .executeTakeFirstOrThrow();
+      revalidatePath("/settings/products");
+      return { productId: row.id, note };
+    });
+  } catch (err) {
+    if (pgErrorCode(err) === "23505") return { error: "That make and model is already in your catalogue under Settings › Products." };
+    throw err;
+  }
+}

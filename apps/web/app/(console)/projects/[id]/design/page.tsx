@@ -9,7 +9,8 @@ import { listCatalogue, type CatalogueProduct } from "@/lib/catalogue";
 import { loadDesignRules } from "@/lib/design-rules";
 import { loadEnergy } from "@/lib/energy";
 import { signedUrls } from "@/lib/files";
-import { googleMaps,
+import {
+  googleMaps,
   aerialWidthM,
   ensureSitePosition,
   roofData,
@@ -65,7 +66,10 @@ export default async function DesignPage({
       .where("id", "=", id)
       .executeTakeFirst();
     if (!project) return null;
-    const { position, error: geocodeError } = await ensureSitePosition(tx, project);
+    const { position, error: geocodeError } = await ensureSitePosition(
+      tx,
+      project,
+    );
     const [rules, catalogue, answers, photos, design] = await Promise.all([
       loadDesignRules(tx),
       listCatalogue(tx, {
@@ -100,7 +104,10 @@ export default async function DesignPage({
         .executeTakeFirst(),
     );
     const energy = await loadEnergy(tx, id);
-    const sunlight = hasSolar && view === "solar" ? await storedSunlight(tx, id, position) : null;
+    const sunlight =
+      hasSolar && view === "solar"
+        ? await storedSunlight(tx, id, position)
+        : null;
     return {
       energy,
       sunlight,
@@ -135,18 +142,16 @@ export default async function DesignPage({
   } = data;
 
   const urls = await signedUrls(data.photos.slice(0, 18).map((p) => p.path));
-  const photos = data.photos
-    .slice(0, 18)
-    .flatMap((p) =>
-      urls.get(p.path)
-        ? [
-            {
-              url: urls.get(p.path)!,
-              label: p.category?.replaceAll("_", " ") ?? "Photo",
-            },
-          ]
-        : [],
-    );
+  const photos = data.photos.slice(0, 18).flatMap((p) =>
+    urls.get(p.path)
+      ? [
+          {
+            url: urls.get(p.path)!,
+            label: p.category?.replaceAll("_", " ") ?? "Photo",
+          },
+        ]
+      : [],
+  );
   const aerial =
     position && process.env.GOOGLE_MAPS_API_KEY
       ? {
@@ -243,7 +248,9 @@ export default async function DesignPage({
                   pvgisKwh: design.pvgis_kwh,
                   pvgisMonthly: design.pvgis_monthly,
                   googleKwh: design.google_yearly_kwh,
-                  imageryDate: design.imagery_date ? design.imagery_date.toISOString().slice(0, 10) : null,
+                  imageryDate: design.imagery_date
+                    ? design.imagery_date.toISOString().slice(0, 10)
+                    : null,
                 }
               : null
           }
@@ -256,7 +263,9 @@ export default async function DesignPage({
           }
           aerial={aerial}
           position={position}
-          mapsBrowserKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || null}
+          mapsBrowserKey={
+            process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || null
+          }
           canSearch={Boolean(googleMaps())}
           googleError={data.googleError}
           sunlight={data.sunlight}
@@ -271,8 +280,12 @@ export default async function DesignPage({
           }}
           survey={{ occupancy, annualUsageKwh: usage, phases }}
           tariff={
-            data.energy.unitRatePence !== null && data.energy.exportRatePence !== null
-              ? { unitRatePence: data.energy.unitRatePence, exportRatePence: data.energy.exportRatePence }
+            data.energy.unitRatePence !== null &&
+            data.energy.exportRatePence !== null
+              ? {
+                  unitRatePence: data.energy.unitRatePence,
+                  exportRatePence: data.energy.exportRatePence,
+                }
               : null
           }
           postcode={project.site_postcode ?? ""}
@@ -285,7 +298,9 @@ export default async function DesignPage({
           initial={data.ev!}
           aerial={aerial}
           position={position}
-          mapsBrowserKey={process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || null}
+          mapsBrowserKey={
+            process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || null
+          }
           canSearch={Boolean(googleMaps())}
           chargers={byCat("ev_charger")}
           rules={{ cables: rules.cables, settings: rules.settings }}
@@ -301,7 +316,13 @@ export default async function DesignPage({
           solarDesigned={Boolean(design?.annual_kwh_mcs)}
         />
       )}
-      {view === "solar" && <EnergyCard projectId={id} energy={data.energy} design={design ?? null} />}
+      {view === "solar" && (
+        <EnergyCard
+          projectId={id}
+          energy={data.energy}
+          design={design ?? null}
+        />
+      )}
     </div>
   );
 }

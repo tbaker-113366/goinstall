@@ -3,6 +3,13 @@
 import {
   autoAssignStrings,
   autoFill,
+  faceArea,
+  faceFromPlan,
+  facePolygon,
+  gutterAzimuth,
+  planToRoof,
+  reorientFace,
+  roofToPlan,
   decodeFluxValues,
   panelFlux,
   panelYearlyKwh,
@@ -36,21 +43,56 @@ import {
   type SiteMarkup,
   type StringPlan,
 } from "@goinstall/core";
-import { AlertTriangle, Cable, Check, ChevronDown, ChevronUp, Download, Grid2x2, Images, MapPin, Minus, MousePointer2, OctagonX, Plus, Ruler, Sparkles, Spline, Triangle, Zap } from "lucide-react";
+import {
+  AlertTriangle,
+  Cable,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Download,
+  Grid2x2,
+  Images,
+  MapPin,
+  Box,
+  Maximize2,
+  Minimize2,
+  Minus,
+  MousePointer2,
+  OctagonX,
+  Plus,
+  Ruler,
+  Sparkles,
+  Spline,
+  Triangle,
+  Zap,
+} from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Select } from "@/components/ui/input";
-import { saveSolarDesignAction, type SolarDesignPayload } from "@/lib/actions/design";
+import {
+  saveSolarDesignAction,
+  type SolarDesignPayload,
+} from "@/lib/actions/design";
 import { loadSunlightAction, relocateSiteAction } from "@/lib/actions/site";
 import type { StoredSunlight } from "@/lib/sunlight";
 import { AddressSearch } from "./address-search";
 import { cn, timeAgo } from "@/lib/utils";
 import { SitePlanCard, StringsCard, type PlanItem } from "./designer-cards";
+import { PanelPicker } from "./panel-picker";
 import { PLAN_EXTENT_M, PlanMap } from "./plan-map";
+import { View3D } from "./view-3d";
 import { CABLE_COLOURS, MARKER_COLOURS, stringColour } from "./plan-style";
 
 type Segment = SolarDesignPayload["segments"][number];
-type Tool = "select" | "panels" | "strings" | "obstruction" | "draw" | "measure" | "cable" | "mark";
+type Tool =
+  | "select"
+  | "panels"
+  | "strings"
+  | "obstruction"
+  | "draw"
+  | "measure"
+  | "cable"
+  | "mark";
 /** Tools that draw on the whole plan rather than on a roof. */
 const PLAN_TOOLS: readonly Tool[] = ["draw", "measure", "cable", "mark"];
 
@@ -59,13 +101,25 @@ export interface CatalogueOption {
   name: string;
   specs: Record<string, number | boolean | string>;
   sellPence: number | null;
-  best: { supplierName: string; costPence: number | null; inStock: boolean } | null;
+  best: {
+    supplierName: string;
+    costPence: number | null;
+    inStock: boolean;
+  } | null;
 }
 
 export interface SolarDesignerProps {
   projectId: string;
-  initial: SolarDesignPayload & { version: number | null; savedAt: string | null };
-  saved: { pvgisKwh: number | null; pvgisMonthly: number[] | null; googleKwh: number | null; imageryDate: string | null } | null;
+  initial: SolarDesignPayload & {
+    version: number | null;
+    savedAt: string | null;
+  };
+  saved: {
+    pvgisKwh: number | null;
+    pvgisMonthly: number[] | null;
+    googleKwh: number | null;
+    imageryDate: string | null;
+  } | null;
   roofStatus: string;
   aerial: { url: string; widthM: number } | null;
   /** Site centre, for the live Google map. */
@@ -81,8 +135,17 @@ export interface SolarDesignerProps {
   panels: CatalogueOption[];
   inverters: CatalogueOption[];
   batteries: CatalogueOption[];
-  rules: { yields: McsYieldRow[] | null; zones: McsZoneRow[] | null; selfConsumption: SelfConsumptionRow[] | null; settings: DesignSettings };
-  survey: { occupancy: string | null; annualUsageKwh: number | null; phases: 1 | 3 };
+  rules: {
+    yields: McsYieldRow[] | null;
+    zones: McsZoneRow[] | null;
+    selfConsumption: SelfConsumptionRow[] | null;
+    settings: DesignSettings;
+  };
+  survey: {
+    occupancy: string | null;
+    annualUsageKwh: number | null;
+    phases: 1 | 3;
+  };
   tariff: { unitRatePence: number; exportRatePence: number } | null;
   postcode: string;
   hasEv: boolean;
@@ -90,17 +153,34 @@ export interface SolarDesignerProps {
 }
 
 const MONTHS = ["J", "F", "M", "A", "M", "J", "J", "A", "S", "O", "N", "D"];
-const FACING = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
-const facing = (az: number) => FACING[Math.round((((az % 360) + 360) % 360) / 45) % 8]!;
-const cosd = (deg: number) => Math.cos((deg * Math.PI) / 180) || 1;
-const polygonOf = (s: Segment) => [
-  { x: s.insetLeft, y: 0 },
-  { x: s.width - s.insetRight, y: 0 },
-  { x: s.width, y: s.depth },
-  { x: 0, y: s.depth },
+const FACING = [
+  "north",
+  "north-east",
+  "east",
+  "south-east",
+  "south",
+  "south-west",
+  "west",
+  "north-west",
 ];
-const segTransform = (s: Segment) => `translate(${s.origin.x} ${s.origin.y}) rotate(${s.azimuth - 180}) translate(${-s.width / 2} ${(-s.depth * cosd(s.pitch)) / 2}) scale(1 ${cosd(s.pitch)})`;
-const pct = (f: number | null) => (f === null ? "—" : `${Math.round(f * 100)}%`);
+const facing = (az: number) =>
+  FACING[Math.round((((az % 360) + 360) % 360) / 45) % 8]!;
+const cosd = (deg: number) => Math.cos((deg * Math.PI) / 180) || 1;
+const polygonOf = (s: Segment) => facePolygon(s);
+/** A face's corners on the plan. */
+const planCorners = (s: Segment) => facePolygon(s).map((p) => roofToPlan(s, p));
+const nextRoofId = (segments: Segment[]) => {
+  const ids = new Set(segments.map((s) => s.id));
+  return (
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").find((l) => !ids.has(l)) ??
+    `R${segments.length + 1}`
+  );
+};
+const MAX_ZOOM = 16;
+const segTransform = (s: Segment) =>
+  `translate(${s.origin.x} ${s.origin.y}) rotate(${s.azimuth - 180}) translate(${-s.width / 2} ${(-s.depth * cosd(s.pitch)) / 2}) scale(1 ${cosd(s.pitch)})`;
+const pct = (f: number | null) =>
+  f === null ? "—" : `${Math.round(f * 100)}%`;
 const uid = () => Math.random().toString(36).slice(2, 10);
 const r2 = (n: number) => Math.round(n * 100) / 100;
 const metres = (n: number) => `${n < 10 ? r2(n) : Math.round(n * 10) / 10} m`;
@@ -114,26 +194,61 @@ function toLocal(el: SVGGraphicsElement, clientX: number, clientY: number) {
 }
 
 /** A string plan covering every string number used on the plan; null when nothing is wired. */
-function normalisePlan(segments: Segment[], plan: StringPlan | null, mpptCount: number): StringPlan | null {
-  const max = Math.max(0, ...segments.flatMap((s) => s.panels.map((p) => p.s ?? 0)));
+function normalisePlan(
+  segments: Segment[],
+  plan: StringPlan | null,
+  mpptCount: number,
+): StringPlan | null {
+  const max = Math.max(
+    0,
+    ...segments.flatMap((s) => s.panels.map((p) => p.s ?? 0)),
+  );
   if (!max) return null;
-  return { strings: Array.from({ length: max }, (_, i) => plan?.strings[i] ?? { mppt: Math.min(i + 1, Math.max(1, mpptCount)) }) };
+  return {
+    strings: Array.from(
+      { length: max },
+      (_, i) =>
+        plan?.strings[i] ?? { mppt: Math.min(i + 1, Math.max(1, mpptCount)) },
+    ),
+  };
 }
 
 export function SolarDesigner(props: SolarDesignerProps) {
   const router = useRouter();
   const [segments, setSegments] = useState<Segment[]>(props.initial.segments);
   const [roofSource, setRoofSource] = useState(props.initial.roofSource);
-  const [panelId, setPanelId] = useState<string | null>(props.initial.panelProductId ?? props.panels[0]?.id ?? null);
-  const [inverterChoice, setInverterChoice] = useState<string>(props.initial.inverterProductId ?? "auto");
-  const [batteryId, setBatteryId] = useState<string | null>(props.initial.batteryProductId);
-  const [batteryCount, setBatteryCount] = useState(props.initial.batteryCount || 1);
-  const [markup, setMarkup] = useState<SiteMarkup>(props.initial.siteMarkup ?? EMPTY_MARKUP);
-  const [planStrings, setPlanStrings] = useState<StringPlan | null>(props.initial.stringPlan ?? null);
-  const [selectedSeg, setSelectedSeg] = useState<string | null>(props.initial.segments.find((s) => s.used)?.id ?? null);
-  const [selectedPanel, setSelectedPanel] = useState<{ seg: string; i: number } | null>(null);
+  const [panelId, setPanelId] = useState<string | null>(
+    props.initial.panelProductId ?? props.panels[0]?.id ?? null,
+  );
+  const [inverterChoice, setInverterChoice] = useState<string>(
+    props.initial.inverterProductId ?? "auto",
+  );
+  const [batteryId, setBatteryId] = useState<string | null>(
+    props.initial.batteryProductId,
+  );
+  const [batteryCount, setBatteryCount] = useState(
+    props.initial.batteryCount || 1,
+  );
+  const [markup, setMarkup] = useState<SiteMarkup>(
+    props.initial.siteMarkup ?? EMPTY_MARKUP,
+  );
+  const [planStrings, setPlanStrings] = useState<StringPlan | null>(
+    props.initial.stringPlan ?? null,
+  );
+  const [selectedSeg, setSelectedSeg] = useState<string | null>(
+    props.initial.segments.find((s) => s.used)?.id ?? null,
+  );
+  const [selectedPanel, setSelectedPanel] = useState<{
+    seg: string;
+    i: number;
+  } | null>(null);
   // Drag-and-drop of one placed panel (Select tool).
-  const [panelMove, setPanelMove] = useState<{ seg: string; i: number; from: Point; to: Point } | null>(null);
+  const [panelMove, setPanelMove] = useState<{
+    seg: string;
+    i: number;
+    from: Point;
+    to: Point;
+  } | null>(null);
   const [roofsOpen, setRoofsOpen] = useState(true);
   const [selectedItem, setSelectedItem] = useState<PlanItem>(null);
   const [tool, setTool] = useState<Tool>("select");
@@ -141,21 +256,67 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const [cableKind, setCableKind] = useState<CableKind>("dc");
   const [markerKind, setMarkerKind] = useState<MarkerKind>("meter_box");
   // In-progress gestures: a drag on a roof or the plan, and a cable being drawn.
-  const [drag, setDrag] = useState<{ kind: "fill" | "wire" | "measure"; seg?: string; from: Point; to: Point } | null>(null);
+  const [drag, setDrag] = useState<{
+    kind: "fill" | "wire" | "measure";
+    seg?: string;
+    from: Point;
+    to: Point;
+  } | null>(null);
   const [draft, setDraft] = useState<Point[] | null>(null);
   const [hover, setHover] = useState<Point | null>(null);
   const [moving, setMoving] = useState<string | null>(null);
   const [shading, setShading] = useState(false);
   const [sunOn, setSunOn] = useState(false);
-  const [sunData, setSunData] = useState<StoredSunlight | null>(props.sunlight ?? null);
+  const [sunData, setSunData] = useState<StoredSunlight | null>(
+    props.sunlight ?? null,
+  );
   const [sunLoading, setSunLoading] = useState(false);
   const sunGrid = useMemo<(FluxGrid & { imageryDate: string | null }) | null>(
-    () => (sunData ? { ...sunData, values: decodeFluxValues(sunData.values) } : null),
+    () =>
+      sunData ? { ...sunData, values: decodeFluxValues(sunData.values) } : null,
     [sunData],
   );
   const [zoom, setZoom] = useState(1);
+  const [pan, setPan] = useState({ x: 0, y: 0 });
+  const panStart = useRef<{
+    x: number;
+    y: number;
+    cx: number;
+    cy: number;
+    k: number;
+  } | null>(null);
+  /** Corners clicked so far while drawing a roof (plan metres). */
+  const [roofDraft, setRoofDraft] = useState<Point[] | null>(null);
+  const [cornerMove, setCornerMove] = useState<{
+    seg: string;
+    i: number;
+  } | null>(null);
+  const [full, setFull] = useState(false);
+  const [pickPanel, setPickPanel] = useState(false);
+  // Full screen is remembered on this device; the page behind doesn't scroll while it's open.
+  useEffect(() => {
+    try {
+      if (window.localStorage.getItem("designer-full") === "1") setFull(true);
+    } catch {}
+  }, []);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem("designer-full", full ? "1" : "0");
+    } catch {}
+    if (!full) return;
+    const before = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = before;
+    };
+  }, [full]);
   const [message, setMessage] = useState<string | null>(null);
-  const [save, setSave] = useState<{ state: "idle" | "saving" | "saved" | "error"; at: string | null; version: number | null; error?: string }>({
+  const [save, setSave] = useState<{
+    state: "idle" | "saving" | "saved" | "error";
+    at: string | null;
+    version: number | null;
+    error?: string;
+  }>({
     state: props.initial.version ? "saved" : "idle",
     at: props.initial.savedAt,
     version: props.initial.version,
@@ -171,42 +332,115 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const firstRender = useRef(true);
 
   const panel = props.panels.find((p) => p.id === panelId) ?? null;
-  const panelSize = panel?.specs.width_mm && panel.specs.height_mm ? { width: Number(panel.specs.width_mm) / 1000, height: Number(panel.specs.height_mm) / 1000 } : null;
+  const panelSize =
+    panel?.specs.width_mm && panel.specs.height_mm
+      ? {
+          width: Number(panel.specs.width_mm) / 1000,
+          height: Number(panel.specs.height_mm) / 1000,
+        }
+      : null;
   const setback = props.rules.settings.edgeSetbackM;
-  const totalPanels = segments.filter((s) => s.used).reduce((n, s) => n + s.panels.length, 0);
-  const kWp = panel?.specs.watts_peak ? (totalPanels * Number(panel.specs.watts_peak)) / 1000 : 0;
+  const totalPanels = segments
+    .filter((s) => s.used)
+    .reduce((n, s) => n + s.panels.length, 0);
+  const kWp = panel?.specs.watts_peak
+    ? (totalPanels * Number(panel.specs.watts_peak)) / 1000
+    : 0;
   const autoInverter = useMemo(
-    () => matchInverter(props.inverters.map((i) => ({ ...i, specs: i.specs as InverterSpecs })), kWp, { battery: Boolean(batteryId) }),
+    () =>
+      matchInverter(
+        props.inverters.map((i) => ({ ...i, specs: i.specs as InverterSpecs })),
+        kWp,
+        { battery: Boolean(batteryId) },
+      ),
     [props.inverters, kWp, batteryId],
   );
-  const inverterId = inverterChoice === "auto" ? (autoInverter?.id ?? null) : inverterChoice;
+  const inverterId =
+    inverterChoice === "auto" ? (autoInverter?.id ?? null) : inverterChoice;
   const inverter = props.inverters.find((i) => i.id === inverterId) ?? null;
   const battery = props.batteries.find((b) => b.id === batteryId) ?? null;
-  const mpptCount = inverter?.specs.mppt_count ? Number(inverter.specs.mppt_count) : null;
-  const stringPlan = useMemo(() => normalisePlan(segments, planStrings, mpptCount ?? 1), [segments, planStrings, mpptCount]);
-  const wired = useMemo(() => drawnStrings(segments, stringPlan), [segments, stringPlan]);
+  const mpptCount = inverter?.specs.mppt_count
+    ? Number(inverter.specs.mppt_count)
+    : null;
+  const stringPlan = useMemo(
+    () => normalisePlan(segments, planStrings, mpptCount ?? 1),
+    [segments, planStrings, mpptCount],
+  );
+  const wired = useMemo(
+    () => drawnStrings(segments, stringPlan),
+    [segments, stringPlan],
+  );
 
   const result = useMemo(
     () =>
       evaluateSolarDesign({
-        arrays: segments.filter((s) => s.used).map((s) => ({ id: s.id, label: s.label, pitch: s.pitch, azimuth: s.azimuth, panelCount: s.panels.length, shadeFactor: s.shadeFactor })),
+        arrays: segments
+          .filter((s) => s.used)
+          .map((s) => ({
+            id: s.id,
+            label: s.label,
+            pitch: s.pitch,
+            azimuth: s.azimuth,
+            panelCount: s.panels.length,
+            shadeFactor: s.shadeFactor,
+          })),
         panel: panel ? { specs: panel.specs as PanelSpecs } : null,
         inverter: inverter ? { specs: inverter.specs as InverterSpecs } : null,
-        battery: battery ? { usableKwh: Number(battery.specs.usable_kwh ?? battery.specs.capacity_kwh ?? 0), count: batteryCount } : null,
+        battery: battery
+          ? {
+              usableKwh: Number(
+                battery.specs.usable_kwh ?? battery.specs.capacity_kwh ?? 0,
+              ),
+              count: batteryCount,
+            }
+          : null,
         postcode: props.postcode,
         phases: props.survey.phases,
-        survey: { occupancy: props.survey.occupancy, annualUsageKwh: props.survey.annualUsageKwh },
+        survey: {
+          occupancy: props.survey.occupancy,
+          annualUsageKwh: props.survey.annualUsageKwh,
+        },
         tariff: props.tariff,
         hasEv: props.hasEv,
         wired,
         rules: props.rules,
       }),
-    [segments, panel, inverter, battery, batteryCount, props.postcode, props.survey, props.tariff, props.hasEv, props.rules, wired],
+    [
+      segments,
+      panel,
+      inverter,
+      battery,
+      batteryCount,
+      props.postcode,
+      props.survey,
+      props.tariff,
+      props.hasEv,
+      props.rules,
+      wired,
+    ],
   );
 
   const payload: SolarDesignPayload = useMemo(
-    () => ({ roofSource, segments, panelProductId: panelId, inverterProductId: inverterId, batteryProductId: batteryId, batteryCount: batteryId ? batteryCount : 0, siteMarkup: markup, stringPlan }),
-    [roofSource, segments, panelId, inverterId, batteryId, batteryCount, markup, stringPlan],
+    () => ({
+      roofSource,
+      segments,
+      panelProductId: panelId,
+      inverterProductId: inverterId,
+      batteryProductId: batteryId,
+      batteryCount: batteryId ? batteryCount : 0,
+      siteMarkup: markup,
+      stringPlan,
+    }),
+    [
+      roofSource,
+      segments,
+      panelId,
+      inverterId,
+      batteryId,
+      batteryCount,
+      markup,
+      stringPlan,
+    ],
   );
 
   // Autosave: each change becomes a new version, a moment after editing stops.
@@ -220,7 +454,11 @@ export function SolarDesigner(props: SolarDesignerProps) {
       const r = await saveSolarDesignAction(props.projectId, payload);
       if (r.error) setSave((s) => ({ ...s, state: "error", error: r.error }));
       else {
-        setSave({ state: "saved", at: r.savedAt ?? new Date().toISOString(), version: r.version ?? null });
+        setSave({
+          state: "saved",
+          at: r.savedAt ?? new Date().toISOString(),
+          version: r.version ?? null,
+        });
         router.refresh();
       }
     }, 1200);
@@ -232,33 +470,69 @@ export function SolarDesigner(props: SolarDesignerProps) {
     setTimeout(() => setMessage((cur) => (cur === m ? null : cur)), 4000);
   }, []);
 
-  const updateSeg = (id: string, fn: (s: Segment) => Segment) => setSegments((all) => all.map((s) => (s.id === id ? fn(s) : s)));
+  const updateSeg = (id: string, fn: (s: Segment) => Segment) =>
+    setSegments((all) => all.map((s) => (s.id === id ? fn(s) : s)));
   const seg = segments.find((s) => s.id === selectedSeg) ?? null;
-  const updateMarkup = useCallback((fn: (m: SiteMarkup) => SiteMarkup) => setMarkup(fn), []);
+  const updateMarkup = useCallback(
+    (fn: (m: SiteMarkup) => SiteMarkup) => setMarkup(fn),
+    [],
+  );
 
   function chooseTool(t: Tool) {
     setTool(t);
     setDraft(null);
+    setRoofDraft(null);
     setHover(null);
     setDrag(null);
     setSelectedPanel(null);
   }
 
+  const noPanelMessage = () =>
+    panel
+      ? "The chosen panel needs its width and height in Settings › Products."
+      : "Choose a panel first: search for one under Equipment.";
   function fill(s: Segment) {
-    if (!panelSize) return flash("The chosen panel needs its width and height in Settings › Products.");
-    if (setback == null) return flash("Set the panel edge setback in Settings › Design rules before auto-filling.");
-    const placed = autoFill(polygonOf(s), panelSize, { setback, landscape: s.landscape, obstructions: s.obstructions });
-    updateSeg(s.id, (x) => ({ ...x, panels: placed.map((p) => ({ x: Math.round(p.x * 1000) / 1000, y: Math.round(p.y * 1000) / 1000, w: p.w, h: p.h })), used: true }));
+    if (!panelSize) {
+      if (!panel) setPickPanel(true);
+      return flash(noPanelMessage());
+    }
+    if (setback == null)
+      return flash(
+        "Set the panel edge setback in Settings › Design rules before auto-filling.",
+      );
+    const placed = autoFill(polygonOf(s), panelSize, {
+      setback,
+      landscape: s.landscape,
+      obstructions: s.obstructions,
+    });
+    updateSeg(s.id, (x) => ({
+      ...x,
+      panels: placed.map((p) => ({
+        x: Math.round(p.x * 1000) / 1000,
+        y: Math.round(p.y * 1000) / 1000,
+        w: p.w,
+        h: p.h,
+      })),
+      used: true,
+    }));
     flash(`${placed.length} panels placed on ${s.label}.`);
   }
 
   function autoAssign() {
-    if (!panel || !inverter) return flash("Choose a panel and an inverter first.");
-    const r = autoAssignStrings(segments, panel.specs as PanelSpecs, inverter.specs as InverterSpecs, { minDesignTempC: props.rules.settings.minDesignTempC });
+    if (!panel || !inverter)
+      return flash("Choose a panel and an inverter first.");
+    const r = autoAssignStrings(
+      segments,
+      panel.specs as PanelSpecs,
+      inverter.specs as InverterSpecs,
+      { minDesignTempC: props.rules.settings.minDesignTempC },
+    );
     if (!r.ok) return flash(r.missing);
     setSegments(r.arrays);
     setPlanStrings(r.plan);
-    flash(`Wired into ${r.plan.strings.length} string${r.plan.strings.length === 1 ? "" : "s"}.`);
+    flash(
+      `Wired into ${r.plan.strings.length} string${r.plan.strings.length === 1 ? "" : "s"}.`,
+    );
   }
 
   // --- Roof gestures: click or drag with Panels (fill) and Strings (wire). ---
@@ -268,14 +542,40 @@ export function SolarDesigner(props: SolarDesignerProps) {
     if (!local) return;
     setSelectedSeg(s.id);
     if (tool === "panels" || tool === "strings") {
-      if (tool === "panels" && !panelSize) return flash("The chosen panel needs its width and height in Settings › Products.");
+      if (tool === "panels" && !panelSize) {
+        if (!panel) setPickPanel(true);
+        return flash(noPanelMessage());
+      }
       e.currentTarget.setPointerCapture?.(e.pointerId);
       dragEl.current = e.currentTarget;
-      setDrag({ kind: tool === "panels" ? "fill" : "wire", seg: s.id, from: local, to: local });
+      setDrag({
+        kind: tool === "panels" ? "fill" : "wire",
+        seg: s.id,
+        from: local,
+        to: local,
+      });
     } else if (tool === "obstruction") {
-      const o = { x: Math.round((local.x - 0.4) * 20) / 20, y: Math.round((local.y - 0.4) * 20) / 20, w: 0.8, h: 0.8, label: "Chimney" };
+      const o = {
+        x: Math.round((local.x - 0.4) * 20) / 20,
+        y: Math.round((local.y - 0.4) * 20) / 20,
+        w: 0.8,
+        h: 0.8,
+        label: "Chimney",
+      };
       const sb = setback ?? 0;
-      updateSeg(s.id, (x) => ({ ...x, obstructions: [...x.obstructions, o], panels: x.panels.filter((p) => !(p.x < o.x + o.w + sb && p.x + p.w + sb > o.x && p.y < o.y + o.h + sb && p.y + p.h + sb > o.y)) }));
+      updateSeg(s.id, (x) => ({
+        ...x,
+        obstructions: [...x.obstructions, o],
+        panels: x.panels.filter(
+          (p) =>
+            !(
+              p.x < o.x + o.w + sb &&
+              p.x + p.w + sb > o.x &&
+              p.y < o.y + o.h + sb &&
+              p.y + p.h + sb > o.y
+            ),
+        ),
+      }));
       chooseTool("select");
     }
   }
@@ -289,45 +589,119 @@ export function SolarDesigner(props: SolarDesignerProps) {
     setDrag(null);
     dragEl.current = null;
     if (!d || d.seg !== s.id) return;
-    const click = Math.abs(d.to.x - d.from.x) < 0.25 && Math.abs(d.to.y - d.from.y) < 0.25;
+    const click =
+      Math.abs(d.to.x - d.from.x) < 0.25 && Math.abs(d.to.y - d.from.y) < 0.25;
     if (d.kind === "fill" && panelSize) {
       if (click) {
         const w = s.landscape ? panelSize.height : panelSize.width;
         const h = s.landscape ? panelSize.width : panelSize.height;
-        const r = { x: Math.round((d.from.x - w / 2) * 20) / 20, y: Math.round((d.from.y - h / 2) * 20) / 20, w, h };
-        const clash = [...s.panels, ...s.obstructions].some((o) => r.x < o.x + o.w && r.x + r.w > o.x && r.y < o.y + o.h && r.y + r.h > o.y);
-        if (clash || !rectFits(r, polygonOf(s), setback ?? 0)) return flash("A panel doesn't fit there (edge setback, another panel or an obstruction).");
-        updateSeg(s.id, (x) => ({ ...x, panels: [...x.panels, r], used: true }));
+        const r = {
+          x: Math.round((d.from.x - w / 2) * 20) / 20,
+          y: Math.round((d.from.y - h / 2) * 20) / 20,
+          w,
+          h,
+        };
+        const clash = [...s.panels, ...s.obstructions].some(
+          (o) =>
+            r.x < o.x + o.w &&
+            r.x + r.w > o.x &&
+            r.y < o.y + o.h &&
+            r.y + r.h > o.y,
+        );
+        if (clash || !rectFits(r, polygonOf(s), setback ?? 0))
+          return flash(
+            "A panel doesn't fit there (edge setback, another panel or an obstruction).",
+          );
+        updateSeg(s.id, (x) => ({
+          ...x,
+          panels: [...x.panels, r],
+          used: true,
+        }));
         return;
       }
-      const placed = fillArea(polygonOf(s), d, panelSize, { setback: setback ?? 0, landscape: s.landscape, obstructions: s.obstructions, existing: s.panels });
-      if (!placed.length) return flash("No panels fit in that area (edge setback, other panels or obstructions).");
-      updateSeg(s.id, (x) => ({ ...x, panels: [...x.panels, ...placed], used: true }));
-      flash(`${placed.length} panel${placed.length === 1 ? "" : "s"} added to ${s.label.split(" · ")[0]}.`);
+      const placed = fillArea(polygonOf(s), d, panelSize, {
+        setback: setback ?? 0,
+        landscape: s.landscape,
+        obstructions: s.obstructions,
+        existing: s.panels,
+      });
+      if (!placed.length)
+        return flash(
+          "No panels fit in that area (edge setback, other panels or obstructions).",
+        );
+      updateSeg(s.id, (x) => ({
+        ...x,
+        panels: [...x.panels, ...placed],
+        used: true,
+      }));
+      flash(
+        `${placed.length} panel${placed.length === 1 ? "" : "s"} added to ${s.label.split(" · ")[0]}.`,
+      );
     } else if (d.kind === "wire") {
-      const hit = click ? s.panels.flatMap((p, i) => (d.from.x >= p.x && d.from.x <= p.x + p.w && d.from.y >= p.y && d.from.y <= p.y + p.h ? [i] : [])) : panelsInArea(s.panels, d);
+      const hit = click
+        ? s.panels.flatMap((p, i) =>
+            d.from.x >= p.x &&
+            d.from.x <= p.x + p.w &&
+            d.from.y >= p.y &&
+            d.from.y <= p.y + p.h
+              ? [i]
+              : [],
+          )
+        : panelsInArea(s.panels, d);
       if (!hit.length) return;
       // A click on a panel already on this string takes it off; otherwise panels join the active string.
       const off = click && s.panels[hit[0]!]!.s === activeString;
-      updateSeg(s.id, (x) => ({ ...x, panels: x.panels.map((p, i) => (hit.includes(i) ? { ...p, s: off ? null : activeString } : p)) }));
+      updateSeg(s.id, (x) => ({
+        ...x,
+        panels: x.panels.map((p, i) =>
+          hit.includes(i) ? { ...p, s: off ? null : activeString } : p,
+        ),
+      }));
     }
   }
 
   /** Move a placed panel; false (and a message) when it won't fit there. */
-  function tryMove(segId: string, i: number, by: { dx: number; dy: number }): boolean {
+  function tryMove(
+    segId: string,
+    i: number,
+    by: { dx: number; dy: number },
+  ): boolean {
     const s = segments.find((x) => x.id === segId);
     if (!s) return false;
-    const moved = movePanel(polygonOf(s), s.panels, i, by, { setback: setback ?? 0, obstructions: s.obstructions });
+    const moved = movePanel(polygonOf(s), s.panels, i, by, {
+      setback: setback ?? 0,
+      obstructions: s.obstructions,
+    });
     if (!moved) {
-      flash("The panel doesn't fit there (edge setback, another panel or an obstruction).");
+      flash(
+        "The panel doesn't fit there (edge setback, another panel or an obstruction).",
+      );
       return false;
     }
-    updateSeg(segId, (x) => ({ ...x, panels: x.panels.map((q, j) => (j === i ? moved : q)) }));
+    updateSeg(segId, (x) => ({
+      ...x,
+      panels: x.panels.map((q, j) => (j === i ? moved : q)),
+    }));
     return true;
   }
 
+  /** Move one corner of a roof to a plan point; panels that no longer fit come off. */
+  function moveCorner(segId: string, i: number, q: Point) {
+    updateSeg(segId, (x) => {
+      const outline = facePolygon(x);
+      const at = planToRoof(x, q);
+      outline[i] = { x: r2(at.x), y: r2(at.y) };
+      const next = { ...x, outline, insetLeft: 0, insetRight: 0 };
+      return {
+        ...next,
+        panels: x.panels.filter((p) => rectFits(p, outline, setback ?? 0)),
+      };
+    });
+  }
+
   // --- Plan gestures: draw roof, measure, cable, mark. ---
-  const planPoint = (e: { clientX: number; clientY: number }) => (svgRef.current ? toLocal(svgRef.current, e.clientX, e.clientY) : null);
+  const planPoint = (e: { clientX: number; clientY: number }) =>
+    svgRef.current ? toLocal(svgRef.current, e.clientX, e.clientY) : null;
   /** Snap cable points to a marker within 0.6 m, so a run starts and ends on the equipment. */
   const snap = (p: Point) => {
     const m = markup.markers.find((k) => distance(k, p) < 0.6);
@@ -338,21 +712,77 @@ export function SolarDesigner(props: SolarDesignerProps) {
     setHover(null);
     if (!points || points.length < 2) return;
     const id = uid();
-    setMarkup((m) => ({ ...m, cables: [...m.cables, { id, kind: cableKind, points, extraM: 0, label: "" }] }));
+    setMarkup((m) => ({
+      ...m,
+      cables: [
+        ...m.cables,
+        { id, kind: cableKind, points, extraM: 0, label: "" },
+      ],
+    }));
     setSelectedItem({ type: "cable", id });
-    flash(`${CABLE_LABELS[cableKind]} cable added: ${cableLength({ points, extraM: 0 })} m on the plan. Add drops and loops under Site plan.`);
+    flash(
+      `${CABLE_LABELS[cableKind]} cable added: ${cableLength({ points, extraM: 0 })} m on the plan. Add drops and loops under Site plan.`,
+    );
+  }
+  /** Snap a roof corner to a corner of another roof within 30 cm, so neighbouring faces meet. */
+  const snapCorner = (p: Point): Point => {
+    const near = segments
+      .flatMap(planCorners)
+      .find((c) => distance(c, p) < 0.3);
+    return near ? { x: r2(near.x), y: r2(near.y) } : { x: r2(p.x), y: r2(p.y) };
+  };
+  /** Turn the clicked corners into a roof face; the first edge drawn is the gutter. */
+  function finishRoof(points: Point[] | null) {
+    setRoofDraft(null);
+    setHover(null);
+    if (!points || points.length < 3)
+      return flash("Click at least three corners to draw a roof.");
+    const pitch = 35;
+    const azimuth = gutterAzimuth(points);
+    const f = faceFromPlan(points, pitch, azimuth);
+    const id = nextRoofId(segments);
+    const s: Segment = {
+      id,
+      label: `Roof ${id} · ${facing(azimuth)}`,
+      pitch,
+      azimuth,
+      origin: f.origin,
+      width: f.width,
+      depth: f.depth,
+      outline: f.outline,
+      insetLeft: 0,
+      insetRight: 0,
+      panels: [],
+      obstructions: [],
+      landscape: false,
+      shadeFactor: 1,
+      used: true,
+      sunshineHours: null,
+      suggestedPanels: null,
+    };
+    setSegments((all) => [...all, s]);
+    setRoofSource((src) => (segments.length ? src : "drawn"));
+    setSelectedSeg(id);
+    chooseTool("select");
+    flash(
+      `Roof ${id} added, facing ${facing(azimuth)} at ${pitch}°. Check the pitch, then press Fill panels.`,
+    );
   }
   function onPlanDown(e: React.PointerEvent<SVGRectElement>) {
     const p = planPoint(e);
     if (!p) return;
     if (tool === "draw") {
-      const ids = new Set(segments.map((s) => s.id));
-      const id = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".split("").find((l) => !ids.has(l)) ?? `R${segments.length + 1}`;
-      const s: Segment = { id, label: `Roof ${id} · south`, pitch: 35, azimuth: 180, origin: { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 }, width: 8, depth: 5, insetLeft: 0, insetRight: 0, panels: [], obstructions: [], landscape: false, shadeFactor: 1, used: true, sunshineHours: null, suggestedPanels: null };
-      setSegments((all) => [...all, s]);
-      setSelectedSeg(id);
-      chooseTool("select");
-      flash("Roof added. Set its size, pitch and direction in the Roof card.");
+      const q = snapCorner(p);
+      // Clicking the first corner again closes the roof.
+      if (
+        roofDraft &&
+        roofDraft.length >= 3 &&
+        distance(roofDraft[0]!, q) < 0.4
+      )
+        return finishRoof(roofDraft);
+      setRoofDraft((d) =>
+        !d ? [q] : distance(d[d.length - 1]!, q) < 0.05 ? d : [...d, q],
+      );
     } else if (tool === "measure") {
       e.currentTarget.setPointerCapture?.(e.pointerId);
       setDrag({ kind: "measure", from: p, to: p });
@@ -365,10 +795,18 @@ export function SolarDesigner(props: SolarDesignerProps) {
       });
     } else if (tool === "mark") {
       const id = uid();
-      setMarkup((m) => ({ ...m, markers: [...m.markers, { id, kind: markerKind, x: r2(p.x), y: r2(p.y), note: "" }] }));
+      setMarkup((m) => ({
+        ...m,
+        markers: [
+          ...m.markers,
+          { id, kind: markerKind, x: r2(p.x), y: r2(p.y), note: "" },
+        ],
+      }));
       setSelectedItem({ type: "marker", id });
       chooseTool("select");
-      flash(`${MARKER_LABELS[markerKind]} marked. Drag it to adjust, or add a note under Site plan.`);
+      flash(
+        `${MARKER_LABELS[markerKind]} marked. Drag it to adjust, or add a note under Site plan.`,
+      );
     }
   }
   function onPlanMove(e: React.PointerEvent<SVGRectElement>) {
@@ -376,6 +814,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
     if (!p) return;
     if (drag?.kind === "measure") setDrag({ ...drag, to: p });
     else if (tool === "cable" && draft) setHover(snap(p));
+    else if (tool === "draw" && roofDraft) setHover(snapCorner(p));
   }
   function onPlanUp() {
     if (drag?.kind !== "measure") return;
@@ -383,25 +822,52 @@ export function SolarDesigner(props: SolarDesignerProps) {
     setDrag(null);
     if (distance(d.from, d.to) < 0.2) return;
     const id = uid();
-    setMarkup((m) => ({ ...m, measurements: [...m.measurements, { id, a: { x: r2(d.from.x), y: r2(d.from.y) }, b: { x: r2(d.to.x), y: r2(d.to.y) } }] }));
+    setMarkup((m) => ({
+      ...m,
+      measurements: [
+        ...m.measurements,
+        {
+          id,
+          a: { x: r2(d.from.x), y: r2(d.from.y) },
+          b: { x: r2(d.to.x), y: r2(d.to.y) },
+        },
+      ],
+    }));
     setSelectedItem({ type: "measurement", id });
   }
 
   // Keyboard: Enter finishes a cable, Escape cancels the current gesture.
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) return;
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement
+      )
+        return;
       if (e.key === "Escape") {
         if (draft) setDraft(null);
+        else if (roofDraft) setRoofDraft(null);
         else if (tool !== "select") chooseTool("select");
+        else if (full) setFull(false);
         setDrag(null);
         setHover(null);
       } else if (e.key === "Enter" && draft) finishCable(draft);
-      else if (selectedPanel && tool === "select" && e.key.startsWith("Arrow")) {
+      else if (e.key === "Enter" && roofDraft) finishRoof(roofDraft);
+      else if (e.key === "Backspace" && roofDraft)
+        setRoofDraft((d) => (d && d.length > 1 ? d.slice(0, -1) : null));
+      else if (
+        selectedPanel &&
+        tool === "select" &&
+        e.key.startsWith("Arrow")
+      ) {
         // The keyboard alternative to dragging a panel: 10 cm a press, 50 cm with Shift.
         e.preventDefault();
         const step = e.shiftKey ? 0.5 : 0.1;
-        const by = { dx: e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0, dy: e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0 };
+        const by = {
+          dx: e.key === "ArrowLeft" ? -step : e.key === "ArrowRight" ? step : 0,
+          dy: e.key === "ArrowUp" ? -step : e.key === "ArrowDown" ? step : 0,
+        };
         tryMove(selectedPanel.seg, selectedPanel.i, by);
       }
     }
@@ -410,10 +876,18 @@ export function SolarDesigner(props: SolarDesignerProps) {
   });
 
   function moveMarker(id: string, p: Point) {
-    setMarkup((m) => ({ ...m, markers: m.markers.map((k) => (k.id === id ? { ...k, x: r2(p.x), y: r2(p.y) } : k)) }));
+    setMarkup((m) => ({
+      ...m,
+      markers: m.markers.map((k) =>
+        k.id === id ? { ...k, x: r2(p.x), y: r2(p.y) } : k,
+      ),
+    }));
   }
 
-  async function runSearch(search: string, place?: { placeId: string; sessionToken: string }) {
+  async function runSearch(
+    search: string,
+    place?: { placeId: string; sessionToken: string },
+  ) {
     if (searching) return;
     setSearching(true);
     const r = await relocateSiteAction(props.projectId, search, place);
@@ -422,27 +896,58 @@ export function SolarDesigner(props: SolarDesignerProps) {
     setPosition(r.position);
     setSunData(null);
     setSunOn(false);
-    setAerial({ url: `/api/maps/aerial/${props.projectId}?at=${r.position.lat.toFixed(6)},${r.position.lng.toFixed(6)}`, widthM: r.aerialWidthM! });
+    setAerial({
+      url: `/api/maps/aerial/${props.projectId}?at=${r.position.lat.toFixed(6)},${r.position.lng.toFixed(6)}`,
+      widthM: r.aerialWidthM!,
+    });
     setRoofStatus(r.roofStatus ?? "error");
     const found = r.segments ?? [];
-    if (found.length && (!segments.length || window.confirm(`Google found ${found.length} roof face${found.length === 1 ? "" : "s"} here. Replace the current roofs with them? Panels on the current roofs are removed.`))) {
+    if (
+      found.length &&
+      (!segments.length ||
+        window.confirm(
+          `Google found ${found.length} roof face${found.length === 1 ? "" : "s"} here. Replace the current roofs with them? Panels on the current roofs are removed.`,
+        ))
+    ) {
       setSegments(found);
       setRoofSource("google_solar");
       setSelectedSeg(found[0]!.id);
       setPlanStrings(null);
-      flash(`Moved to ${search.trim()} with ${found.length} roof face${found.length === 1 ? "" : "s"} from Google.`);
-    } else flash(found.length ? `Moved to ${search.trim()}. Your roofs are kept.` : `Moved to ${search.trim()}. Google has no roof data here: use Draw roof.`);
+      flash(
+        `Moved to ${search.trim()} with ${found.length} roof face${found.length === 1 ? "" : "s"} from Google.`,
+      );
+    } else
+      flash(
+        found.length
+          ? `Moved to ${search.trim()}. Your roofs are kept.`
+          : `Moved to ${search.trim()}. Google has no roof data here: use Draw roof.`,
+      );
   }
 
   async function toggleSunlight(on: boolean) {
     if (!on || sunData) return setSunOn(on);
-    if (!segments.length) return flash("Add a roof first: the sunlight map covers the roofs on the plan.");
-    const xs = segments.flatMap((s) => [s.origin.x - Math.max(s.width, s.depth), s.origin.x + Math.max(s.width, s.depth)]);
-    const ys = segments.flatMap((s) => [s.origin.y - Math.max(s.width, s.depth), s.origin.y + Math.max(s.width, s.depth)]);
+    if (!segments.length)
+      return flash(
+        "Add a roof first: the sunlight map covers the roofs on the plan.",
+      );
+    const xs = segments.flatMap((s) => [
+      s.origin.x - Math.max(s.width, s.depth),
+      s.origin.x + Math.max(s.width, s.depth),
+    ]);
+    const ys = segments.flatMap((s) => [
+      s.origin.y - Math.max(s.width, s.depth),
+      s.origin.y + Math.max(s.width, s.depth),
+    ]);
     setSunLoading(true);
-    const r = await loadSunlightAction(props.projectId, { minX: Math.min(...xs) - 2, minY: Math.min(...ys) - 2, maxX: Math.max(...xs) + 2, maxY: Math.max(...ys) + 2 });
+    const r = await loadSunlightAction(props.projectId, {
+      minX: Math.min(...xs) - 2,
+      minY: Math.min(...ys) - 2,
+      maxX: Math.max(...xs) + 2,
+      maxY: Math.max(...ys) + 2,
+    });
     setSunLoading(false);
-    if (r.error || !r.sunlight) return flash(r.error ?? "The sunlight map couldn't be loaded.");
+    if (r.error || !r.sunlight)
+      return flash(r.error ?? "The sunlight map couldn't be loaded.");
     setSunData(r.sunlight);
     setSunOn(true);
   }
@@ -450,18 +955,31 @@ export function SolarDesigner(props: SolarDesignerProps) {
   /** Each panel's sunlight: flux (kWh/kW/yr), share of the best spot, yearly kWh. */
   const panelSun = useMemo(() => {
     if (!sunGrid || !sunOn) return null;
-    const out = new Map<string, { flux: number; share: number; kwh: number | null }>();
+    const out = new Map<
+      string,
+      { flux: number; share: number; kwh: number | null }
+    >();
     for (const s of segments)
       s.panels.forEach((p, i) => {
         const f = panelFlux(sunGrid, s, p);
-        if (f !== null) out.set(`${s.id}:${i}`, { flux: f, share: f / sunGrid.best, kwh: sunWatts ? panelYearlyKwh(f, sunWatts) : null });
+        if (f !== null)
+          out.set(`${s.id}:${i}`, {
+            flux: f,
+            share: f / sunGrid.best,
+            kwh: sunWatts ? panelYearlyKwh(f, sunWatts) : null,
+          });
       });
     return out;
   }, [sunGrid, sunOn, segments, sunWatts]);
   const sunSummary = useMemo(() => {
     if (!panelSun || !panelSun.size) return null;
     const v = [...panelSun.values()];
-    return { count: v.length, avgShare: v.reduce((a, b) => a + b.share, 0) / v.length, kwh: sunWatts ? v.reduce((a, b) => a + (b.kwh ?? 0), 0) : null, low: v.filter((x) => x.share < 0.8).length };
+    return {
+      count: v.length,
+      avgShare: v.reduce((a, b) => a + b.share, 0) / v.length,
+      kwh: sunWatts ? v.reduce((a, b) => a + (b.kwh ?? 0), 0) : null,
+      low: v.filter((x) => x.share < 0.8).length,
+    };
   }, [panelSun, sunWatts]);
   const heatmap = useMemo(() => {
     if (!sunGrid || !sunOn || typeof document === "undefined") return null;
@@ -473,7 +991,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
     const img = ctx.createImageData(sunGrid.cols, sunGrid.rows);
     sunGrid.values.forEach((v, i) => {
       if (!v) return;
-      const [r, g, b] = sunColour(v / sunGrid.best).match(/\d+/g)!.map(Number);
+      const [r, g, b] = sunColour(v / sunGrid.best)
+        .match(/\d+/g)!
+        .map(Number);
       img.data.set([r!, g!, b!, 200], i * 4);
     });
     ctx.putImageData(img, 0, 0);
@@ -481,31 +1001,83 @@ export function SolarDesigner(props: SolarDesignerProps) {
   }, [sunGrid, sunOn]);
 
   const useMap = Boolean(props.mapsBrowserKey && position && !mapError);
+  const can3d = Boolean(props.mapsBrowserKey && position);
+  const [view3d, setView3d] = useState(false);
+  // Scroll to zoom the static plan (a non-passive listener, so the page doesn't scroll too).
+  useEffect(() => {
+    const el = svgRef.current;
+    if (useMap || !el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      setZoom((z) =>
+        Math.max(0.5, Math.min(MAX_ZOOM, z * (e.deltaY < 0 ? 1.15 : 1 / 1.15))),
+      );
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [useMap, full]);
   // View for the static image: the aerial tile, or the area around the roofs on a plain grid.
   const view = useMemo(() => {
     if (aerial) return { cx: 0, cy: 0, size: aerial.widthM };
     if (!segments.length) return { cx: 0, cy: 0, size: 30 };
-    const xs = segments.flatMap((s) => [s.origin.x - s.width, s.origin.x + s.width]);
-    const ys = segments.flatMap((s) => [s.origin.y - s.depth, s.origin.y + s.depth]);
-    return { cx: (Math.min(...xs) + Math.max(...xs)) / 2, cy: (Math.min(...ys) + Math.max(...ys)) / 2, size: Math.max(20, Math.max(...xs) - Math.min(...xs) + 8, Math.max(...ys) - Math.min(...ys) + 8) };
+    const xs = segments.flatMap((s) => [
+      s.origin.x - s.width,
+      s.origin.x + s.width,
+    ]);
+    const ys = segments.flatMap((s) => [
+      s.origin.y - s.depth,
+      s.origin.y + s.depth,
+    ]);
+    return {
+      cx: (Math.min(...xs) + Math.max(...xs)) / 2,
+      cy: (Math.min(...ys) + Math.max(...ys)) / 2,
+      size: Math.max(
+        20,
+        Math.max(...xs) - Math.min(...xs) + 8,
+        Math.max(...ys) - Math.min(...ys) + 8,
+      ),
+    };
   }, [aerial, segments]);
   const vs = view.size / zoom;
-  const cover = useMap ? { x: -PLAN_EXTENT_M, y: -PLAN_EXTENT_M, size: PLAN_EXTENT_M * 2 } : { x: view.cx - view.size, y: view.cy - view.size, size: view.size * 2 };
+  const cx = view.cx + pan.x;
+  const cy = view.cy + pan.y;
+  const cover = useMap
+    ? { x: -PLAN_EXTENT_M, y: -PLAN_EXTENT_M, size: PLAN_EXTENT_M * 2 }
+    : { x: cx - view.size * 2, y: cy - view.size * 2, size: view.size * 4 };
   const maxSun = Math.max(1, ...segments.map((s) => s.sunshineHours ?? 0));
   const g99 = result.connection?.form === "G99";
-  const savedLabel = save.state === "saving" ? "Saving…" : save.state === "error" ? `Not saved: ${save.error}` : save.at ? `Saved ${timeAgo(save.at)}` : "Not saved yet";
+  const savedLabel =
+    save.state === "saving"
+      ? "Saving…"
+      : save.state === "error"
+        ? `Not saved: ${save.error}`
+        : save.at
+          ? `Saved ${timeAgo(save.at)}`
+          : "Not saved yet";
   const live = (on: boolean) => (on ? "visiblePainted" : "none");
-  const roofTool = tool === "panels" || tool === "strings" || tool === "obstruction";
+  const roofTool =
+    tool === "panels" || tool === "strings" || tool === "obstruction";
   const maxString = Math.max(0, ...wired.strings.map((s) => s.n));
   const fillPreview = useMemo(() => {
     if (drag?.kind !== "fill" || !panelSize) return null;
     const s = segments.find((x) => x.id === drag.seg);
-    return s ? fillArea(polygonOf(s), drag, panelSize, { setback: setback ?? 0, landscape: s.landscape, obstructions: s.obstructions, existing: s.panels }) : null;
+    return s
+      ? fillArea(polygonOf(s), drag, panelSize, {
+          setback: setback ?? 0,
+          landscape: s.landscape,
+          obstructions: s.obstructions,
+          existing: s.panels,
+        })
+      : null;
   }, [drag, panelSize, segments, setback]);
 
-  const tools: { key: Tool | "autofill"; label: string; icon: typeof MousePointer2 }[] = [
+  const tools: {
+    key: Tool | "autofill";
+    label: string;
+    icon: typeof MousePointer2;
+  }[] = [
     { key: "select", label: "Select", icon: MousePointer2 },
-    { key: "autofill", label: "Auto-fill", icon: Zap },
+    { key: "autofill", label: "Fill panels", icon: Zap },
     { key: "panels", label: "Panels", icon: Grid2x2 },
     { key: "strings", label: "Strings", icon: Spline },
     { key: "obstruction", label: "Obstruction", icon: OctagonX },
@@ -516,26 +1088,84 @@ export function SolarDesigner(props: SolarDesignerProps) {
   ];
   const hint: Partial<Record<Tool, string>> = {
     panels: "Click a roof to place a panel, or drag across it to fill an area.",
-    strings: "Click panels, or drag across them, to put them on the chosen string. Click a panel again to take it off.",
+    strings:
+      "Click panels, or drag across them, to put them on the chosen string. Click a panel again to take it off.",
     obstruction: "Click a roof to add an obstruction.",
-    draw: "Click the map where the roof is.",
+    draw: "Click each corner of the roof face. Start with the two gutter corners (the bottom edge): that sets which way it faces. Click the first corner again, double-click or press Enter to finish.",
     measure: "Drag between two points to measure.",
-    cable: "Click to add points along the route; double-click or press Enter to finish. Points snap to markers.",
+    cable:
+      "Click to add points along the route; double-click or press Enter to finish. Points snap to markers.",
     mark: "Choose what to mark, then click the map.",
   };
 
   const plan = (
     <>
-      <rect x={cover.x} y={cover.y} width={cover.size} height={cover.size} fill={useMap ? "transparent" : "#dce5d2"} pointerEvents={useMap ? "none" : "visiblePainted"} />
+      <rect
+        x={cover.x}
+        y={cover.y}
+        width={cover.size}
+        height={cover.size}
+        fill={useMap ? "transparent" : "#dce5d2"}
+        pointerEvents={useMap ? "none" : "visiblePainted"}
+        style={
+          !useMap && tool === "select"
+            ? { cursor: panStart.current ? "grabbing" : "grab" }
+            : undefined
+        }
+        onPointerDown={(e) => {
+          if (useMap || tool !== "select" || !svgRef.current) return;
+          const box = svgRef.current.getBoundingClientRect();
+          e.currentTarget.setPointerCapture?.(e.pointerId);
+          panStart.current = {
+            x: e.clientX,
+            y: e.clientY,
+            cx: pan.x,
+            cy: pan.y,
+            k: vs / Math.min(box.width, box.height),
+          };
+          setSelectedPanel(null);
+        }}
+        onPointerMove={(e) => {
+          const st = panStart.current;
+          if (st)
+            setPan({
+              x: st.cx - (e.clientX - st.x) * st.k,
+              y: st.cy - (e.clientY - st.y) * st.k,
+            });
+        }}
+        onPointerUp={() => (panStart.current = null)}
+        onPointerCancel={() => (panStart.current = null)}
+      />
       {!useMap &&
         (aerial ? (
-          <image href={aerial.url} x={-aerial.widthM / 2} y={-aerial.widthM / 2} width={aerial.widthM} height={aerial.widthM} pointerEvents="none" />
+          <image
+            href={aerial.url}
+            x={-aerial.widthM / 2}
+            y={-aerial.widthM / 2}
+            width={aerial.widthM}
+            height={aerial.widthM}
+            pointerEvents="none"
+          />
         ) : (
           <g opacity={0.35} pointerEvents="none">
             {Array.from({ length: 41 }, (_, i) => i - 20).map((i) => (
               <g key={i}>
-                <line x1={view.cx + i * 2} y1={view.cy - 40} x2={view.cx + i * 2} y2={view.cy + 40} stroke="#98a2b3" strokeWidth={0.03} />
-                <line x1={view.cx - 40} y1={view.cy + i * 2} x2={view.cx + 40} y2={view.cy + i * 2} stroke="#98a2b3" strokeWidth={0.03} />
+                <line
+                  x1={view.cx + i * 2}
+                  y1={view.cy - 40}
+                  x2={view.cx + i * 2}
+                  y2={view.cy + 40}
+                  stroke="#98a2b3"
+                  strokeWidth={0.03}
+                />
+                <line
+                  x1={view.cx - 40}
+                  y1={view.cy + i * 2}
+                  x2={view.cx + 40}
+                  y2={view.cy + i * 2}
+                  stroke="#98a2b3"
+                  strokeWidth={0.03}
+                />
               </g>
             ))}
           </g>
@@ -560,8 +1190,18 @@ export function SolarDesigner(props: SolarDesignerProps) {
         return (
           <g key={s.id} transform={segTransform(s)}>
             <polygon
-              points={polygonOf(s).map((p) => `${p.x},${p.y}`).join(" ")}
-              fill={sunOn && sunGrid ? "rgba(255,255,255,0.04)" : shading ? `rgba(220,104,3,${0.15 + (1 - sun) * 0.6})` : s.used ? "rgba(185,168,152,0.7)" : "rgba(185,168,152,0.4)"}
+              points={polygonOf(s)
+                .map((p) => `${p.x},${p.y}`)
+                .join(" ")}
+              fill={
+                sunOn && sunGrid
+                  ? "rgba(255,255,255,0.04)"
+                  : shading
+                    ? `rgba(220,104,3,${0.15 + (1 - sun) * 0.6})`
+                    : s.used
+                      ? "rgba(185,168,152,0.7)"
+                      : "rgba(185,168,152,0.4)"
+              }
               stroke={sel ? "#0B7A62" : "#8b7b6c"}
               strokeWidth={sel ? 0.12 : 0.05}
               strokeDasharray={sel ? "0.35 0.2" : undefined}
@@ -572,13 +1212,34 @@ export function SolarDesigner(props: SolarDesignerProps) {
               onPointerCancel={() => setDrag(null)}
             />
             {s.obstructions.map((o, i) => (
-              <rect key={`o${i}`} x={o.x} y={o.y} width={o.w} height={o.h} fill="#8b7b6c" stroke="#DC6803" strokeWidth={0.06} strokeDasharray="0.15 0.1" pointerEvents="none" />
+              <rect
+                key={`o${i}`}
+                x={o.x}
+                y={o.y}
+                width={o.w}
+                height={o.h}
+                fill="#8b7b6c"
+                stroke="#DC6803"
+                strokeWidth={0.06}
+                strokeDasharray="0.15 0.1"
+                pointerEvents="none"
+              />
             ))}
             {s.panels.map((p, i) => {
               const on = selectedPanel?.seg === s.id && selectedPanel.i === i;
               const dragging = panelMove?.seg === s.id && panelMove.i === i;
-              const by = dragging ? { dx: panelMove.to.x - panelMove.from.x, dy: panelMove.to.y - panelMove.from.y } : null;
-              const fits = by ? movePanel(polygonOf(s), s.panels, i, by, { setback: setback ?? 0, obstructions: s.obstructions }) !== null : true;
+              const by = dragging
+                ? {
+                    dx: panelMove.to.x - panelMove.from.x,
+                    dy: panelMove.to.y - panelMove.from.y,
+                  }
+                : null;
+              const fits = by
+                ? movePanel(polygonOf(s), s.panels, i, by, {
+                    setback: setback ?? 0,
+                    obstructions: s.obstructions,
+                  }) !== null
+                : true;
               const ps = panelSun?.get(`${s.id}:${i}`);
               return (
                 <g key={i} pointerEvents={live(tool === "select")}>
@@ -590,9 +1251,21 @@ export function SolarDesigner(props: SolarDesignerProps) {
                     fill={ps ? sunColour(ps.share) : "#1f2a44"}
                     opacity={dragging ? 0.8 : 1}
                     data-sun={ps ? Math.round(ps.share * 100) : undefined}
-                    stroke={!fits ? "#D92D20" : on ? "#ffffff" : p.s ? stringColour(p.s) : "#5b6b8c"}
+                    stroke={
+                      !fits
+                        ? "#D92D20"
+                        : on
+                          ? "#ffffff"
+                          : p.s
+                            ? stringColour(p.s)
+                            : "#5b6b8c"
+                    }
                     strokeWidth={on || dragging ? 0.12 : p.s ? 0.09 : 0.03}
-                    style={tool === "select" ? { cursor: dragging ? "grabbing" : "grab" } : undefined}
+                    style={
+                      tool === "select"
+                        ? { cursor: dragging ? "grabbing" : "grab" }
+                        : undefined
+                    }
                     onPointerDown={(e) => {
                       if (tool !== "select") return;
                       e.stopPropagation();
@@ -610,9 +1283,13 @@ export function SolarDesigner(props: SolarDesignerProps) {
                     onPointerUp={() => {
                       if (!dragging) return;
                       setPanelMove(null);
-                      const d = { dx: panelMove.to.x - panelMove.from.x, dy: panelMove.to.y - panelMove.from.y };
+                      const d = {
+                        dx: panelMove.to.x - panelMove.from.x,
+                        dy: panelMove.to.y - panelMove.from.y,
+                      };
                       // Barely moved: a click, which selects (or deselects) the panel.
-                      if (Math.hypot(d.dx, d.dy) < 0.15) return setSelectedPanel(on ? null : { seg: s.id, i });
+                      if (Math.hypot(d.dx, d.dy) < 0.15)
+                        return setSelectedPanel(on ? null : { seg: s.id, i });
                       tryMove(s.id, i, d);
                       setSelectedPanel({ seg: s.id, i });
                     }}
@@ -622,35 +1299,82 @@ export function SolarDesigner(props: SolarDesignerProps) {
                   </rect>
                   {panelSun && !dragging && (
                     // Undo the roof's slope squash so the label reads normally.
-                    <g transform={`translate(${p.x + p.w / 2} ${p.y + p.h / 2}) scale(1 ${1 / cosd(s.pitch)})`} pointerEvents="none">
-                      <text y={ps?.kwh != null ? -0.06 : 0.09} fontSize={Math.min(0.26, p.w / 4.2)} fontWeight={700} textAnchor="middle" fill="#1d2433">
-                        {ps ? (ps.kwh !== null ? `${ps.kwh} kWh` : `${Math.round(ps.share * 100)}%`) : "–"}
+                    <g
+                      transform={`translate(${p.x + p.w / 2} ${p.y + p.h / 2}) scale(1 ${1 / cosd(s.pitch)})`}
+                      pointerEvents="none"
+                    >
+                      <text
+                        y={ps?.kwh != null ? -0.06 : 0.09}
+                        fontSize={Math.min(0.26, p.w / 4.2)}
+                        fontWeight={700}
+                        textAnchor="middle"
+                        fill="#1d2433"
+                      >
+                        {ps
+                          ? ps.kwh !== null
+                            ? `${ps.kwh} kWh`
+                            : `${Math.round(ps.share * 100)}%`
+                          : "–"}
                       </text>
                       {ps?.kwh != null && (
-                        <text y={0.24} fontSize={Math.min(0.22, p.w / 5)} textAnchor="middle" fill="#1d2433">
+                        <text
+                          y={0.24}
+                          fontSize={Math.min(0.22, p.w / 5)}
+                          textAnchor="middle"
+                          fill="#1d2433"
+                        >
                           {Math.round(ps.share * 100)}%
                         </text>
                       )}
                     </g>
                   )}
-                  {!panelSun && p.s && (tool === "strings" || wired.strings.length > 1) && (
-                    <text x={p.x + p.w / 2} y={p.y + p.h / 2 + 0.18} fontSize={0.5} fontWeight={700} textAnchor="middle" fill={stringColour(p.s)} pointerEvents="none">
-                      {p.s}
-                    </text>
-                  )}
+                  {!panelSun &&
+                    p.s &&
+                    (tool === "strings" || wired.strings.length > 1) && (
+                      <text
+                        x={p.x + p.w / 2}
+                        y={p.y + p.h / 2 + 0.18}
+                        fontSize={0.5}
+                        fontWeight={700}
+                        textAnchor="middle"
+                        fill={stringColour(p.s)}
+                        pointerEvents="none"
+                      >
+                        {p.s}
+                      </text>
+                    )}
                 </g>
               );
             })}
             {drag?.seg === s.id && (
               <>
-                {fillPreview?.map((p, i) => <rect key={`f${i}`} x={p.x} y={p.y} width={p.w} height={p.h} fill="#1f2a44" opacity={0.55} pointerEvents="none" />)}
+                {fillPreview?.map((p, i) => (
+                  <rect
+                    key={`f${i}`}
+                    x={p.x}
+                    y={p.y}
+                    width={p.w}
+                    height={p.h}
+                    fill="#1f2a44"
+                    opacity={0.55}
+                    pointerEvents="none"
+                  />
+                ))}
                 <rect
                   x={Math.min(drag.from.x, drag.to.x)}
                   y={Math.min(drag.from.y, drag.to.y)}
                   width={Math.abs(drag.to.x - drag.from.x)}
                   height={Math.abs(drag.to.y - drag.from.y)}
-                  fill={drag.kind === "wire" ? `${stringColour(activeString)}33` : "rgba(255,255,255,0.12)"}
-                  stroke={drag.kind === "wire" ? stringColour(activeString) : "#ffffff"}
+                  fill={
+                    drag.kind === "wire"
+                      ? `${stringColour(activeString)}33`
+                      : "rgba(255,255,255,0.12)"
+                  }
+                  stroke={
+                    drag.kind === "wire"
+                      ? stringColour(activeString)
+                      : "#ffffff"
+                  }
                   strokeWidth={0.06}
                   strokeDasharray="0.25 0.15"
                   pointerEvents="none"
@@ -667,35 +1391,127 @@ export function SolarDesigner(props: SolarDesignerProps) {
         const next = c.points[Math.floor((c.points.length - 1) / 2) + 1] ?? mid;
         const pts = c.points.map((p) => `${p.x},${p.y}`).join(" ");
         return (
-          <g key={c.id} pointerEvents={live(tool === "select")} onPointerDown={() => setSelectedItem({ type: "cable", id: c.id })}>
-            <polyline points={pts} fill="none" stroke="#ffffff" strokeWidth={sel ? 0.4 : 0.28} strokeLinejoin="round" strokeLinecap="round" opacity={0.9} />
-            <polyline points={pts} fill="none" stroke={CABLE_COLOURS[c.kind]} strokeWidth={0.16} strokeLinejoin="round" strokeLinecap="round" strokeDasharray={c.kind === "data" ? "0.4 0.25" : undefined}>
+          <g
+            key={c.id}
+            pointerEvents={live(tool === "select")}
+            onPointerDown={() => setSelectedItem({ type: "cable", id: c.id })}
+          >
+            <polyline
+              points={pts}
+              fill="none"
+              stroke="#ffffff"
+              strokeWidth={sel ? 0.4 : 0.28}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              opacity={0.9}
+            />
+            <polyline
+              points={pts}
+              fill="none"
+              stroke={CABLE_COLOURS[c.kind]}
+              strokeWidth={0.16}
+              strokeLinejoin="round"
+              strokeLinecap="round"
+              strokeDasharray={c.kind === "data" ? "0.4 0.25" : undefined}
+            >
               <title>{`${CABLE_LABELS[c.kind]} cable, ${cableLength(c)} m`}</title>
             </polyline>
-            <PlanLabel x={(mid.x + next.x) / 2} y={(mid.y + next.y) / 2} text={`${CABLE_LABELS[c.kind]} ${cableLength(c)} m`} colour={CABLE_COLOURS[c.kind]} />
+            <PlanLabel
+              x={(mid.x + next.x) / 2}
+              y={(mid.y + next.y) / 2}
+              text={`${CABLE_LABELS[c.kind]} ${cableLength(c)} m`}
+              colour={CABLE_COLOURS[c.kind]}
+            />
           </g>
         );
       })}
       {draft && (
         <g pointerEvents="none">
-          <polyline points={[...draft, ...(hover ? [hover] : [])].map((p) => `${p.x},${p.y}`).join(" ")} fill="none" stroke={CABLE_COLOURS[cableKind]} strokeWidth={0.16} strokeDasharray="0.3 0.2" strokeLinecap="round" />
+          <polyline
+            points={[...draft, ...(hover ? [hover] : [])]
+              .map((p) => `${p.x},${p.y}`)
+              .join(" ")}
+            fill="none"
+            stroke={CABLE_COLOURS[cableKind]}
+            strokeWidth={0.16}
+            strokeDasharray="0.3 0.2"
+            strokeLinecap="round"
+          />
           {draft.map((p, i) => (
-            <circle key={i} cx={p.x} cy={p.y} r={0.18} fill="#ffffff" stroke={CABLE_COLOURS[cableKind]} strokeWidth={0.06} />
+            <circle
+              key={i}
+              cx={p.x}
+              cy={p.y}
+              r={0.18}
+              fill="#ffffff"
+              stroke={CABLE_COLOURS[cableKind]}
+              strokeWidth={0.06}
+            />
           ))}
-          {hover && <PlanLabel x={hover.x} y={hover.y - 0.8} text={metres(cableLength({ points: [...draft, hover], extraM: 0 }))} colour={CABLE_COLOURS[cableKind]} />}
+          {hover && (
+            <PlanLabel
+              x={hover.x}
+              y={hover.y - 0.8}
+              text={metres(
+                cableLength({ points: [...draft, hover], extraM: 0 }),
+              )}
+              colour={CABLE_COLOURS[cableKind]}
+            />
+          )}
         </g>
       )}
 
-      {[...markup.measurements, ...(drag?.kind === "measure" ? [{ id: "draft", a: drag.from, b: drag.to }] : [])].map((m) => {
-        const sel = selectedItem?.type === "measurement" && selectedItem.id === m.id;
+      {[
+        ...markup.measurements,
+        ...(drag?.kind === "measure"
+          ? [{ id: "draft", a: drag.from, b: drag.to }]
+          : []),
+      ].map((m) => {
+        const sel =
+          selectedItem?.type === "measurement" && selectedItem.id === m.id;
         return (
-          <g key={m.id} pointerEvents={live(tool === "select" && m.id !== "draft")} onPointerDown={() => setSelectedItem({ type: "measurement", id: m.id })}>
-            <line x1={m.a.x} y1={m.a.y} x2={m.b.x} y2={m.b.y} stroke="#101828" strokeWidth={sel ? 0.22 : 0.16} strokeLinecap="round" />
-            <line x1={m.a.x} y1={m.a.y} x2={m.b.x} y2={m.b.y} stroke="#ffffff" strokeWidth={0.07} strokeDasharray="0.3 0.15" />
+          <g
+            key={m.id}
+            pointerEvents={live(tool === "select" && m.id !== "draft")}
+            onPointerDown={() =>
+              setSelectedItem({ type: "measurement", id: m.id })
+            }
+          >
+            <line
+              x1={m.a.x}
+              y1={m.a.y}
+              x2={m.b.x}
+              y2={m.b.y}
+              stroke="#101828"
+              strokeWidth={sel ? 0.22 : 0.16}
+              strokeLinecap="round"
+            />
+            <line
+              x1={m.a.x}
+              y1={m.a.y}
+              x2={m.b.x}
+              y2={m.b.y}
+              stroke="#ffffff"
+              strokeWidth={0.07}
+              strokeDasharray="0.3 0.15"
+            />
             {[m.a, m.b].map((p, i) => (
-              <circle key={i} cx={p.x} cy={p.y} r={0.14} fill="#ffffff" stroke="#101828" strokeWidth={0.05} />
+              <circle
+                key={i}
+                cx={p.x}
+                cy={p.y}
+                r={0.14}
+                fill="#ffffff"
+                stroke="#101828"
+                strokeWidth={0.05}
+              />
             ))}
-            <PlanLabel x={(m.a.x + m.b.x) / 2} y={(m.a.y + m.b.y) / 2} text={metres(distance(m.a, m.b))} colour="#101828" />
+            <PlanLabel
+              x={(m.a.x + m.b.x) / 2}
+              y={(m.a.y + m.b.y) / 2}
+              text={metres(distance(m.a, m.b))}
+              colour="#101828"
+            />
           </g>
         );
       })}
@@ -727,26 +1543,139 @@ export function SolarDesigner(props: SolarDesignerProps) {
             onFocus={() => setSelectedItem({ type: "marker", id: m.id })}
             onKeyDown={(e) => {
               const step = e.shiftKey ? 1 : 0.1;
-              const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
+              const d = {
+                ArrowLeft: [-step, 0],
+                ArrowRight: [step, 0],
+                ArrowUp: [0, -step],
+                ArrowDown: [0, step],
+              }[e.key];
               if (d) {
                 e.preventDefault();
                 moveMarker(m.id, { x: m.x + d[0]!, y: m.y + d[1]! });
               } else if (e.key === "Delete" || e.key === "Backspace") {
                 e.preventDefault();
-                setMarkup((x) => ({ ...x, markers: x.markers.filter((k) => k.id !== m.id) }));
+                setMarkup((x) => ({
+                  ...x,
+                  markers: x.markers.filter((k) => k.id !== m.id),
+                }));
                 setSelectedItem(null);
               }
             }}
           >
-            <circle r={0.75} fill="#ffffff" stroke={sel ? "#0B7A62" : MARKER_COLOURS[m.kind]} strokeWidth={sel ? 0.22 : 0.14} />
-            <text y={code.length > 2 ? 0.2 : 0.24} fontSize={code.length > 2 ? 0.48 : 0.62} fontWeight={700} textAnchor="middle" fill={MARKER_COLOURS[m.kind]} pointerEvents="none">
+            <circle
+              r={0.75}
+              fill="#ffffff"
+              stroke={sel ? "#0B7A62" : MARKER_COLOURS[m.kind]}
+              strokeWidth={sel ? 0.22 : 0.14}
+            />
+            <text
+              y={code.length > 2 ? 0.2 : 0.24}
+              fontSize={code.length > 2 ? 0.48 : 0.62}
+              fontWeight={700}
+              textAnchor="middle"
+              fill={MARKER_COLOURS[m.kind]}
+              pointerEvents="none"
+            >
               {code}
             </text>
             <title>{`${MARKER_LABELS[m.kind]}${m.note ? `: ${m.note}` : ""}`}</title>
-            {(m.note || sel) && <PlanLabel x={0} y={1.4} text={m.note ? (m.note.length > 28 ? `${m.note.slice(0, 27)}…` : m.note) : MARKER_LABELS[m.kind]} colour={MARKER_COLOURS[m.kind]} />}
+            {(m.note || sel) && (
+              <PlanLabel
+                x={0}
+                y={1.4}
+                text={
+                  m.note
+                    ? m.note.length > 28
+                      ? `${m.note.slice(0, 27)}…`
+                      : m.note
+                    : MARKER_LABELS[m.kind]
+                }
+                colour={MARKER_COLOURS[m.kind]}
+              />
+            )}
           </g>
         );
       })}
+
+      {/* The roof being drawn, corner by corner. */}
+      {roofDraft && (
+        <g pointerEvents="none" data-testid="roof-draft">
+          <polygon
+            points={[...roofDraft, ...(hover ? [hover] : [])]
+              .map((q) => `${q.x},${q.y}`)
+              .join(" ")}
+            fill="rgba(11,122,98,0.18)"
+            stroke="#0B7A62"
+            strokeWidth={0.08}
+            strokeLinejoin="round"
+          />
+          {roofDraft.length >= 2 && (
+            <line
+              x1={roofDraft[0]!.x}
+              y1={roofDraft[0]!.y}
+              x2={roofDraft[1]!.x}
+              y2={roofDraft[1]!.y}
+              stroke="#0B7A62"
+              strokeWidth={0.22}
+              strokeLinecap="round"
+            />
+          )}
+          {roofDraft.map((q, i) => (
+            <circle
+              key={i}
+              cx={q.x}
+              cy={q.y}
+              r={i === 0 && roofDraft.length >= 3 ? 0.32 : 0.2}
+              fill={i === 0 ? "#0B7A62" : "#ffffff"}
+              stroke="#0B7A62"
+              strokeWidth={0.07}
+            />
+          ))}
+        </g>
+      )}
+      {/* Corners of the chosen roof: drag (or focus and use the arrow keys) to reshape it. */}
+      {tool === "select" &&
+        seg &&
+        planCorners(seg).map((c, i) => (
+          <circle
+            key={`corner-${seg.id}-${i}`}
+            cx={c.x}
+            cy={c.y}
+            r={0.28}
+            fill="#ffffff"
+            stroke="#0B7A62"
+            strokeWidth={0.09}
+            tabIndex={0}
+            role="button"
+            aria-label={`${seg.label.split(" · ")[0]} corner ${i + 1}. Drag, or use the arrow keys, to move it`}
+            data-testid="roof-corner"
+            style={{ cursor: "move" }}
+            onPointerDown={(e) => {
+              e.stopPropagation();
+              e.currentTarget.setPointerCapture?.(e.pointerId);
+              setCornerMove({ seg: seg.id, i });
+            }}
+            onPointerMove={(e) => {
+              if (cornerMove?.seg !== seg.id || cornerMove.i !== i) return;
+              const q = planPoint(e);
+              if (q) moveCorner(seg.id, i, q);
+            }}
+            onPointerUp={() => setCornerMove(null)}
+            onPointerCancel={() => setCornerMove(null)}
+            onKeyDown={(e) => {
+              const step = e.shiftKey ? 0.5 : 0.05;
+              const d = {
+                ArrowLeft: [-step, 0],
+                ArrowRight: [step, 0],
+                ArrowUp: [0, -step],
+                ArrowDown: [0, step],
+              }[e.key];
+              if (!d) return;
+              e.preventDefault();
+              moveCorner(seg.id, i, { x: c.x + d[0]!, y: c.y + d[1]! });
+            }}
+          />
+        ))}
 
       {/* Drawing tools take the pointer over the whole plan. */}
       {PLAN_TOOLS.includes(tool) && (
@@ -761,16 +1690,46 @@ export function SolarDesigner(props: SolarDesignerProps) {
           onPointerDown={onPlanDown}
           onPointerMove={onPlanMove}
           onPointerUp={onPlanUp}
-          onDoubleClick={() => tool === "cable" && finishCable(draft)}
+          onDoubleClick={() =>
+            tool === "cable"
+              ? finishCable(draft)
+              : tool === "draw" && roofDraft && roofDraft.length >= 3
+                ? finishRoof(roofDraft)
+                : undefined
+          }
         />
       )}
 
       {!useMap && (
         // Scale bar: 5 m
-        <g transform={`translate(${view.cx - vs / 2 + vs * 0.04} ${view.cy + vs / 2 - vs * 0.06})`} pointerEvents="none">
-          <rect x={-0.4} y={-1.2} width={5.8} height={1.8} rx={0.2} fill="#fff" opacity={0.9} />
-          <line x1={0} y1={0} x2={5} y2={0} stroke="#101828" strokeWidth={0.08} />
-          <text x={2.5} y={-0.4} fontSize={0.7} textAnchor="middle" fill="#101828">
+        <g
+          transform={`translate(${cx - vs / 2 + vs * 0.04} ${cy + vs / 2 - vs * 0.06}) scale(${1 / zoom})`}
+          pointerEvents="none"
+        >
+          <rect
+            x={-0.4}
+            y={-1.2}
+            width={5.8}
+            height={1.8}
+            rx={0.2}
+            fill="#fff"
+            opacity={0.9}
+          />
+          <line
+            x1={0}
+            y1={0}
+            x2={5}
+            y2={0}
+            stroke="#101828"
+            strokeWidth={0.08}
+          />
+          <text
+            x={2.5}
+            y={-0.4}
+            fontSize={0.7}
+            textAnchor="middle"
+            fill="#101828"
+          >
             5 m
           </text>
         </g>
@@ -780,10 +1739,48 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const planLabel = `Roof plan with ${totalPanels} panels, ${markup.markers.length} markers and ${markup.cables.length} cables`;
 
   return (
-    <div className="grid items-start gap-6 xl:grid-cols-[1fr_380px]">
-      <section aria-label="Roof layout" className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card">
-        {props.canSearch && <AddressSearch searching={searching} onSearch={runSearch} />}
-        <div className="flex flex-wrap items-center gap-1.5 border-b px-4 py-3" role="toolbar" aria-label="Design tools">
+    <div
+      className={
+        full
+          ? "fixed inset-0 z-50 grid items-start gap-4 overflow-auto bg-surface-subtle p-3 xl:grid-cols-[1fr_360px]"
+          : "grid items-start gap-6 xl:grid-cols-[1fr_380px]"
+      }
+    >
+      <section
+        aria-label="Roof layout"
+        className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
+      >
+        {full && (
+          <div
+            className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b px-4 py-2.5 text-sm"
+            data-testid="designer-summary"
+          >
+            <span className="font-bold">Solar design</span>
+            <span>
+              <span className="font-semibold">{totalPanels}</span> panels
+            </span>
+            <span>
+              <span className="font-semibold">{kWp.toFixed(2)}</span> kWp
+            </span>
+            <span>
+              <span className="font-semibold">
+                {result.annualKwh
+                  ? result.annualKwh.toLocaleString("en-GB")
+                  : "–"}
+              </span>{" "}
+              kWh a year
+            </span>
+            <span className="text-ink-3">{savedLabel}</span>
+          </div>
+        )}
+        {props.canSearch && (
+          <AddressSearch searching={searching} onSearch={runSearch} />
+        )}
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-b px-4 py-3"
+          role="toolbar"
+          aria-label="Design tools"
+        >
           {tools.map((t) => {
             const active = t.key === tool;
             return (
@@ -791,92 +1788,249 @@ export function SolarDesigner(props: SolarDesignerProps) {
                 key={t.key}
                 type="button"
                 aria-pressed={t.key === "autofill" ? undefined : active}
-                onClick={() => (t.key === "autofill" ? (seg ? fill(seg) : flash("Select a roof to auto-fill.")) : chooseTool(t.key))}
-                className={cn("inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted", active && "bg-accent-tint text-accent-strong hover:bg-accent-tint")}
+                onClick={() =>
+                  t.key === "autofill"
+                    ? seg
+                      ? fill(seg)
+                      : flash("Select a roof to fill with panels.")
+                    : chooseTool(t.key)
+                }
+                className={cn(
+                  "inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted",
+                  active &&
+                    "bg-accent-tint text-accent-strong hover:bg-accent-tint",
+                )}
               >
-                <t.icon className="size-[18px]" strokeWidth={1.75} aria-hidden /> {t.label}
+                <t.icon
+                  className="size-[18px]"
+                  strokeWidth={1.75}
+                  aria-hidden
+                />{" "}
+                {t.label}
               </button>
             );
           })}
           {props.photos.length > 0 && (
-            <button type="button" onClick={() => setShowPhotos((v) => !v)} aria-pressed={showPhotos} className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted">
-              <Images className="size-[18px]" strokeWidth={1.75} aria-hidden /> Survey photos
+            <button
+              type="button"
+              onClick={() => setShowPhotos((v) => !v)}
+              aria-pressed={showPhotos}
+              className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted"
+            >
+              <Images className="size-[18px]" strokeWidth={1.75} aria-hidden />{" "}
+              Survey photos
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setFull((f) => !f)}
+            aria-pressed={full}
+            className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted"
+          >
+            {full ? (
+              <Minimize2
+                className="size-[18px]"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+            ) : (
+              <Maximize2
+                className="size-[18px]"
+                strokeWidth={1.75}
+                aria-hidden
+              />
+            )}
+            {full ? "Exit full screen" : "Full screen"}
+          </button>
+          {can3d && (
+            <button
+              type="button"
+              aria-pressed={view3d}
+              onClick={() => setView3d((v) => !v)}
+              className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted aria-pressed:bg-muted"
+            >
+              <Box className="size-[18px]" strokeWidth={1.75} aria-hidden />
+              {view3d ? "Back to plan" : "3D view"}
             </button>
           )}
           <label className="ml-auto inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
-            <input type="checkbox" checked={shading} onChange={(e) => setShading(e.target.checked)} className="size-[18px] accent-[var(--primary)]" /> Shading
+            <input
+              type="checkbox"
+              checked={shading}
+              onChange={(e) => setShading(e.target.checked)}
+              className="size-[18px] accent-[var(--primary)]"
+            />{" "}
+            Shading
           </label>
           {(props.canSearch || sunData) && (
             <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
-              <input type="checkbox" checked={sunOn} disabled={sunLoading} onChange={(e) => void toggleSunlight(e.target.checked)} className="size-[18px] accent-[var(--primary)]" />
+              <input
+                type="checkbox"
+                checked={sunOn}
+                disabled={sunLoading}
+                onChange={(e) => void toggleSunlight(e.target.checked)}
+                className="size-[18px] accent-[var(--primary)]"
+              />
               {sunLoading ? "Loading sunlight…" : "Sunlight per panel"}
             </label>
           )}
         </div>
 
         {tool !== "select" && (
-          <div className="flex flex-wrap items-center gap-2 border-b bg-surface-subtle px-4 py-2 text-[13px]" aria-label="Tool options">
-            {tool === "strings" && (
-              <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label="String to wire">
-                {Array.from({ length: Math.max(1, maxString) }, (_, i) => i + 1).map((n) => (
+          <div
+            className="border-b bg-surface-subtle px-4 py-2 text-[13px]"
+            aria-label="Tool options"
+          >
+            {/* The controls keep their height whether or not a drawing is under way, so the plan doesn't jump mid-drawing. */}
+            <div className="flex min-h-8 flex-wrap items-center gap-2">
+              {tool === "strings" && (
+                <div
+                  className="flex flex-wrap items-center gap-1.5"
+                  role="radiogroup"
+                  aria-label="String to wire"
+                >
+                  {Array.from(
+                    { length: Math.max(1, maxString) },
+                    (_, i) => i + 1,
+                  ).map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      role="radio"
+                      aria-checked={activeString === n}
+                      onClick={() => setActiveString(n)}
+                      className={cn(
+                        "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-semibold",
+                        activeString === n
+                          ? "border-2 bg-card"
+                          : "border-input text-ink-2",
+                      )}
+                      style={
+                        activeString === n
+                          ? { borderColor: stringColour(n) }
+                          : undefined
+                      }
+                    >
+                      <span
+                        aria-hidden
+                        className="size-2.5 rounded-[2px]"
+                        style={{ background: stringColour(n) }}
+                      />
+                      String {n}
+                      <span className="font-normal text-ink-3">
+                        ({wired.strings.find((s) => s.n === n)?.panels ?? 0})
+                      </span>
+                    </button>
+                  ))}
                   <button
-                    key={n}
                     type="button"
-                    role="radio"
-                    aria-checked={activeString === n}
-                    onClick={() => setActiveString(n)}
-                    className={cn("inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-semibold", activeString === n ? "border-2 bg-card" : "border-input text-ink-2")}
-                    style={activeString === n ? { borderColor: stringColour(n) } : undefined}
+                    onClick={() => setActiveString(maxString + 1)}
+                    className="inline-flex h-8 items-center gap-1 rounded-md border border-dashed border-input px-2.5 font-semibold text-ink-2"
                   >
-                    <span aria-hidden className="size-2.5 rounded-[2px]" style={{ background: stringColour(n) }} />
-                    String {n}
-                    <span className="font-normal text-ink-3">({wired.strings.find((s) => s.n === n)?.panels ?? 0})</span>
+                    <Plus className="size-3.5" aria-hidden /> New string
                   </button>
-                ))}
-                <button type="button" onClick={() => setActiveString(maxString + 1)} className="inline-flex h-8 items-center gap-1 rounded-md border border-dashed border-input px-2.5 font-semibold text-ink-2">
-                  <Plus className="size-3.5" aria-hidden /> New string
-                </button>
-              </div>
-            )}
-            {tool === "cable" && (
-              <>
-                <label htmlFor="cable-kind" className="font-semibold text-ink-2">
-                  Cable
-                </label>
-                <Select id="cable-kind" value={cableKind} onChange={(e) => setCableKind(e.target.value as CableKind)} className="h-8 w-36 px-2 text-[13px]">
-                  {CABLE_KINDS.map((k) => (
-                    <option key={k} value={k}>
-                      {CABLE_LABELS[k]}
-                    </option>
-                  ))}
-                </Select>
-                {draft && (
-                  <>
-                    <button type="button" onClick={() => finishCable(draft)} disabled={draft.length < 2} className="inline-flex h-8 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50">
-                      Finish cable
-                    </button>
-                    <button type="button" onClick={() => setDraft(null)} className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2">
-                      Cancel
-                    </button>
-                  </>
-                )}
-              </>
-            )}
-            {tool === "mark" && (
-              <>
-                <label htmlFor="marker-kind" className="font-semibold text-ink-2">
-                  Mark
-                </label>
-                <Select id="marker-kind" value={markerKind} onChange={(e) => setMarkerKind(e.target.value as MarkerKind)} className="h-8 w-48 px-2 text-[13px]">
-                  {MARKER_KINDS.map((k) => (
-                    <option key={k} value={k}>
-                      {MARKER_LABELS[k]}
-                    </option>
-                  ))}
-                </Select>
-              </>
-            )}
-            <span className="text-ink-3">{hint[tool]}</span>
+                </div>
+              )}
+              {tool === "cable" && (
+                <>
+                  <label
+                    htmlFor="cable-kind"
+                    className="font-semibold text-ink-2"
+                  >
+                    Cable
+                  </label>
+                  <Select
+                    id="cable-kind"
+                    value={cableKind}
+                    onChange={(e) => setCableKind(e.target.value as CableKind)}
+                    className="h-8 w-36 px-2 text-[13px]"
+                  >
+                    {CABLE_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {CABLE_LABELS[k]}
+                      </option>
+                    ))}
+                  </Select>
+                  {draft && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => finishCable(draft)}
+                        disabled={draft.length < 2}
+                        className="inline-flex h-8 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
+                      >
+                        Finish cable
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDraft(null)}
+                        className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  )}
+                </>
+              )}
+              {tool === "draw" && roofDraft && (
+                <>
+                  <span className="font-semibold text-ink-2">
+                    {roofDraft.length} corner{roofDraft.length === 1 ? "" : "s"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => finishRoof(roofDraft)}
+                    disabled={roofDraft.length < 3}
+                    className="inline-flex h-8 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
+                  >
+                    Finish roof
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRoofDraft((d) =>
+                        d && d.length > 1 ? d.slice(0, -1) : null,
+                      )
+                    }
+                    className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
+                  >
+                    Undo corner
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setRoofDraft(null)}
+                    className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
+                  >
+                    Cancel
+                  </button>
+                </>
+              )}
+              {tool === "mark" && (
+                <>
+                  <label
+                    htmlFor="marker-kind"
+                    className="font-semibold text-ink-2"
+                  >
+                    Mark
+                  </label>
+                  <Select
+                    id="marker-kind"
+                    value={markerKind}
+                    onChange={(e) =>
+                      setMarkerKind(e.target.value as MarkerKind)
+                    }
+                    className="h-8 w-48 px-2 text-[13px]"
+                  >
+                    {MARKER_KINDS.map((k) => (
+                      <option key={k} value={k}>
+                        {MARKER_LABELS[k]}
+                      </option>
+                    ))}
+                  </Select>
+                </>
+              )}
+            </div>
+            <p className="mt-1 text-ink-3">{hint[tool]}</p>
           </div>
         )}
 
@@ -890,36 +2044,59 @@ export function SolarDesigner(props: SolarDesignerProps) {
                 aria-controls="roof-list"
                 className="pointer-events-auto inline-flex w-fit items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 text-sm font-semibold text-ink-2 shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
               >
-                {roofsOpen ? <ChevronUp className="size-4" aria-hidden /> : <ChevronDown className="size-4" aria-hidden />}
+                {roofsOpen ? (
+                  <ChevronUp className="size-4" aria-hidden />
+                ) : (
+                  <ChevronDown className="size-4" aria-hidden />
+                )}
                 Roofs ({segments.length})
               </button>
             )}
             <div id="roof-list" className="contents">
-            {segments.filter((s) => roofsOpen || s.id === selectedSeg).map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setSelectedSeg(s.id)}
-                aria-pressed={s.id === selectedSeg}
-                className={cn(
-                  "pointer-events-auto w-fit rounded-md border bg-card px-3 py-1.5 text-left text-sm font-semibold shadow-[0_1px_2px_rgba(16,24,40,0.06)]",
-                  s.id === selectedSeg ? "border-2 border-primary text-accent-strong" : "text-ink-2",
-                  !s.used && "text-muted-foreground",
-                )}
-              >
-                {s.label.split(" · ")[0]} · {facing(s.azimuth)} · {Math.round(s.pitch)}° · {s.used ? `${s.panels.length} panels` : "not used"}
-              </button>
-            ))}
+              {segments
+                .filter((s) => roofsOpen || s.id === selectedSeg)
+                .map((s) => (
+                  <button
+                    key={s.id}
+                    type="button"
+                    onClick={() => setSelectedSeg(s.id)}
+                    aria-pressed={s.id === selectedSeg}
+                    className={cn(
+                      "pointer-events-auto w-fit rounded-md border bg-card px-3 py-1.5 text-left text-sm font-semibold shadow-[0_1px_2px_rgba(16,24,40,0.06)]",
+                      s.id === selectedSeg
+                        ? "border-2 border-primary text-accent-strong"
+                        : "text-ink-2",
+                      !s.used && "text-muted-foreground",
+                    )}
+                  >
+                    {s.label.split(" · ")[0]} · {facing(s.azimuth)} ·{" "}
+                    {Math.round(s.pitch)}° ·{" "}
+                    {s.used ? `${s.panels.length} panels` : "not used"}
+                  </button>
+                ))}
             </div>
             {seg?.obstructions.map((o, i) => (
-              <span key={i} className="w-fit rounded-md border border-warning-border bg-warning-tint px-3 py-1.5 text-sm font-semibold text-warning-text">
+              <span
+                key={i}
+                className="w-fit rounded-md border border-warning-border bg-warning-tint px-3 py-1.5 text-sm font-semibold text-warning-text"
+              >
                 {o.label}
                 {setback != null && ` · ${setback} m setback`}
               </span>
             ))}
           </div>
 
-          {useMap ? (
+          {view3d && can3d ? (
+            <View3D
+              apiKey={props.mapsBrowserKey!}
+              centre={position!}
+              className={
+                full
+                  ? "relative h-[calc(100dvh-170px)] min-h-[420px] w-full"
+                  : "relative aspect-square max-h-[760px] w-full"
+              }
+            />
+          ) : useMap ? (
             <PlanMap
               apiKey={props.mapsBrowserKey!}
               centre={position!}
@@ -927,15 +2104,26 @@ export function SolarDesigner(props: SolarDesignerProps) {
               svgRef={svgRef}
               label={planLabel}
               onFail={setMapError}
-              className="relative aspect-square max-h-[720px] w-full"
+              className={
+                full
+                  ? "relative h-[calc(100dvh-170px)] min-h-[420px] w-full"
+                  : "relative aspect-square max-h-[760px] w-full"
+              }
             >
               {plan}
             </PlanMap>
           ) : (
             <svg
               ref={svgRef}
-              viewBox={`${view.cx - vs / 2} ${view.cy - vs / 2} ${vs} ${vs}`}
-              className={cn("block aspect-square max-h-[720px] w-full touch-none select-none", tool !== "select" && "cursor-crosshair")}
+              viewBox={`${cx - vs / 2} ${cy - vs / 2} ${vs} ${vs}`}
+              preserveAspectRatio={full ? "xMidYMid slice" : "xMidYMid meet"}
+              className={cn(
+                "block w-full touch-none select-none",
+                full
+                  ? "h-[calc(100dvh-170px)] min-h-[420px]"
+                  : "aspect-square max-h-[760px]",
+                tool !== "select" && "cursor-crosshair",
+              )}
               role="img"
               aria-label={planLabel}
             >
@@ -945,15 +2133,28 @@ export function SolarDesigner(props: SolarDesignerProps) {
 
           {!useMap && (
             <>
-              <div className="absolute top-4 right-4 flex size-14 flex-col items-center justify-center rounded-full border bg-card text-xs font-bold shadow-[0_1px_2px_rgba(16,24,40,0.06)]" aria-label="North is up">
+              <div
+                className="absolute top-4 right-4 flex size-14 flex-col items-center justify-center rounded-full border bg-card text-xs font-bold shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
+                aria-label="North is up"
+              >
                 <span>N</span>
                 <span className="h-4 w-0.5 rounded bg-red-600" aria-hidden />
               </div>
               <div className="absolute right-4 bottom-4 flex flex-col overflow-hidden rounded-lg border bg-card shadow-[0_1px_2px_rgba(16,24,40,0.06)]">
-                <button type="button" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(4, z * 1.4))} className="flex size-11 items-center justify-center border-b hover:bg-muted">
+                <button
+                  type="button"
+                  aria-label="Zoom in"
+                  onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z * 1.4))}
+                  className="flex size-11 items-center justify-center border-b hover:bg-muted"
+                >
                   <Plus className="size-4" aria-hidden />
                 </button>
-                <button type="button" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.5, z / 1.4))} className="flex size-11 items-center justify-center hover:bg-muted">
+                <button
+                  type="button"
+                  aria-label="Zoom out"
+                  onClick={() => setZoom((z) => Math.max(0.5, z / 1.4))}
+                  className="flex size-11 items-center justify-center hover:bg-muted"
+                >
                   <Minus className="size-4" aria-hidden />
                 </button>
               </div>
@@ -962,7 +2163,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
           {selectedPanel && (
             <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-white">
               1 panel selected
-              <span className="font-normal text-white/70 max-sm:hidden">Drag or use the arrow keys to move</span>
+              <span className="font-normal text-white/70 max-sm:hidden">
+                Drag or use the arrow keys to move
+              </span>
               <button
                 type="button"
                 className="rounded-md bg-white/15 px-3 py-1.5"
@@ -970,9 +2173,26 @@ export function SolarDesigner(props: SolarDesignerProps) {
                   const s = segments.find((x) => x.id === selectedPanel.seg)!;
                   const p = s.panels[selectedPanel.i]!;
                   const r = { ...p, w: p.h, h: p.w };
-                  const others = s.panels.filter((_, j) => j !== selectedPanel.i);
-                  if (!rectFits(r, polygonOf(s), setback ?? 0) || [...others, ...s.obstructions].some((o) => r.x < o.x + o.w && r.x + r.w > o.x && r.y < o.y + o.h && r.y + r.h > o.y)) return flash("No room to rotate that panel.");
-                  updateSeg(s.id, (x) => ({ ...x, panels: x.panels.map((q, j) => (j === selectedPanel.i ? r : q)) }));
+                  const others = s.panels.filter(
+                    (_, j) => j !== selectedPanel.i,
+                  );
+                  if (
+                    !rectFits(r, polygonOf(s), setback ?? 0) ||
+                    [...others, ...s.obstructions].some(
+                      (o) =>
+                        r.x < o.x + o.w &&
+                        r.x + r.w > o.x &&
+                        r.y < o.y + o.h &&
+                        r.y + r.h > o.y,
+                    )
+                  )
+                    return flash("No room to rotate that panel.");
+                  updateSeg(s.id, (x) => ({
+                    ...x,
+                    panels: x.panels.map((q, j) =>
+                      j === selectedPanel.i ? r : q,
+                    ),
+                  }));
                 }}
               >
                 Rotate
@@ -981,7 +2201,10 @@ export function SolarDesigner(props: SolarDesignerProps) {
                 type="button"
                 className="rounded-md bg-white/15 px-3 py-1.5"
                 onClick={() => {
-                  updateSeg(selectedPanel.seg, (x) => ({ ...x, panels: x.panels.filter((_, j) => j !== selectedPanel.i) }));
+                  updateSeg(selectedPanel.seg, (x) => ({
+                    ...x,
+                    panels: x.panels.filter((_, j) => j !== selectedPanel.i),
+                  }));
                   setSelectedPanel(null);
                 }}
               >
@@ -990,36 +2213,65 @@ export function SolarDesigner(props: SolarDesignerProps) {
             </div>
           )}
           {message && (
-            <p role="status" className="absolute bottom-20 left-1/2 z-10 max-w-md -translate-x-1/2 rounded-lg bg-card px-4 py-2 text-center text-sm font-medium shadow-[0_4px_12px_rgba(16,24,40,0.12)]">
+            <p
+              role="status"
+              className="absolute bottom-20 left-1/2 z-10 max-w-md -translate-x-1/2 rounded-lg bg-card px-4 py-2 text-center text-sm font-medium shadow-[0_4px_12px_rgba(16,24,40,0.12)]"
+            >
               {message}
             </p>
           )}
         </div>
 
         {sunOn && sunGrid && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t bg-card px-4 py-2.5 text-[13px] text-ink-2" data-testid="sunlight-summary">
+          <div
+            className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t bg-card px-4 py-2.5 text-[13px] text-ink-2"
+            data-testid="sunlight-summary"
+          >
             <span className="inline-flex items-center gap-2" aria-hidden>
               <span className="text-xs text-muted-foreground">Shade</span>
-              <span className="h-2.5 w-24 rounded-full" style={{ background: `linear-gradient(90deg, ${sunColour(0.3)}, ${sunColour(0.6)}, ${sunColour(0.8)}, ${sunColour(1)})` }} />
+              <span
+                className="h-2.5 w-24 rounded-full"
+                style={{
+                  background: `linear-gradient(90deg, ${sunColour(0.3)}, ${sunColour(0.6)}, ${sunColour(0.8)}, ${sunColour(1)})`,
+                }}
+              />
               <span className="text-xs text-muted-foreground">Best</span>
             </span>
             <span>
               {sunSummary
                 ? `${sunSummary.count} panel${sunSummary.count === 1 ? "" : "s"} average ${Math.round(sunSummary.avgShare * 100)}% of the best spot${sunSummary.kwh !== null ? `, about ${sunSummary.kwh.toLocaleString("en-GB")} kWh a year before system losses` : ""}.`
                 : "Place panels to see how much sun each one gets."}
-              {sunSummary && sunSummary.low > 0 && ` ${sunSummary.low} get under 80%: try the orange areas.`}
+              {sunSummary &&
+                sunSummary.low > 0 &&
+                ` ${sunSummary.low} get under 80%: try the orange areas.`}
             </span>
             <span className="text-xs text-muted-foreground">
-              Google sunlight map{sunGrid.imageryDate ? ` (imagery ${new Date(sunGrid.imageryDate).toLocaleDateString("en-GB", { month: "long", year: "numeric" })})` : ""}: a guide for placing panels. The quote uses the MCS method.
+              Google sunlight map
+              {sunGrid.imageryDate
+                ? ` (imagery ${new Date(sunGrid.imageryDate).toLocaleDateString("en-GB", { month: "long", year: "numeric" })})`
+                : ""}
+              : a guide for placing panels. The quote uses the MCS method.
             </span>
           </div>
         )}
         {props.googleError && (
-          <p role="alert" className="border-t bg-red-50 px-4 py-2.5 text-[13px] text-red-900">
-            Google refused the lookup: {props.googleError}. Check that the server key has the Geocoding, Places (New), Solar and Maps Static APIs enabled, billing on, and no website restriction (Settings › Design rules › Check Google connection).
+          <p
+            role="alert"
+            className="border-t bg-red-50 px-4 py-2.5 text-[13px] text-red-900"
+          >
+            Google refused the lookup: {props.googleError}. Check that the
+            server key has the Geocoding, Places (New), Solar and Maps Static
+            APIs enabled, billing on, and no website restriction (Settings ›
+            Design rules › Check Google connection).
           </p>
         )}
-        {mapError && <p className="border-t bg-warning-tint px-4 py-2.5 text-[13px] text-warning-text">The live Google map couldn&rsquo;t load ({mapError}), so the saved aerial image is shown. Check the browser key&rsquo;s website restrictions.</p>}
+        {mapError && (
+          <p className="border-t bg-warning-tint px-4 py-2.5 text-[13px] text-warning-text">
+            The live Google map couldn&rsquo;t load ({mapError}), so the saved
+            aerial image is shown. Check the browser key&rsquo;s website
+            restrictions.
+          </p>
+        )}
         {roofStatus !== "ok" && roofStatus !== "drawn" && (
           <p className="border-t bg-info-tint px-4 py-2.5 text-[13px] text-info-text">
             {roofStatus === "not_configured"
@@ -1036,8 +2288,16 @@ export function SolarDesigner(props: SolarDesignerProps) {
             {props.photos.map((p, i) => (
               <li key={i} className="overflow-hidden rounded-md border">
                 {/* eslint-disable-next-line @next/next/no-img-element -- signed URLs */}
-                <a href={p.url} target="_blank" rel="noreferrer"><img src={p.url} alt={p.label} className="aspect-[4/3] w-full object-cover" /></a>
-                <span className="block truncate px-2 py-1 text-xs">{p.label}</span>
+                <a href={p.url} target="_blank" rel="noreferrer">
+                  <img
+                    src={p.url}
+                    alt={p.label}
+                    className="aspect-[4/3] w-full object-cover"
+                  />
+                </a>
+                <span className="block truncate px-2 py-1 text-xs">
+                  {p.label}
+                </span>
               </li>
             ))}
           </ul>
@@ -1046,17 +2306,41 @@ export function SolarDesigner(props: SolarDesignerProps) {
 
       <div className="flex flex-col gap-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="flex items-center gap-1.5 text-[13px] text-ink-3" role="status" aria-live="polite">
-            {save.state === "saved" && <Check className="size-4 text-success" aria-hidden />}
+          <p
+            className="flex items-center gap-1.5 text-[13px] text-ink-3"
+            role="status"
+            aria-live="polite"
+          >
+            {save.state === "saved" && (
+              <Check className="size-4 text-success" aria-hidden />
+            )}
             {savedLabel}
-            {save.version && <span className="text-muted-foreground">· version {save.version}</span>}
+            {save.version && (
+              <span className="text-muted-foreground">
+                · version {save.version}
+              </span>
+            )}
           </p>
           {save.version && (
             <div className="flex gap-2">
-              <a href={`/api/projects/${props.projectId}/design/plan`} aria-disabled={save.state === "saving"} className={cn("inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-card px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle", save.state === "saving" && "pointer-events-none opacity-50")}>
+              <a
+                href={`/api/projects/${props.projectId}/design/plan`}
+                aria-disabled={save.state === "saving"}
+                className={cn(
+                  "inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-card px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle",
+                  save.state === "saving" && "pointer-events-none opacity-50",
+                )}
+              >
                 <Download className="size-4" aria-hidden /> Download design
               </a>
-              <a href={`/api/projects/${props.projectId}/design/sld`} aria-disabled={save.state === "saving"} className={cn("inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-card px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle", save.state === "saving" && "pointer-events-none opacity-50")}>
+              <a
+                href={`/api/projects/${props.projectId}/design/sld`}
+                aria-disabled={save.state === "saving"}
+                className={cn(
+                  "inline-flex h-9 items-center gap-1.5 rounded-md border border-input bg-card px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle",
+                  save.state === "saving" && "pointer-events-none opacity-50",
+                )}
+              >
                 <Download className="size-4" aria-hidden /> Download SLD
               </a>
             </div>
@@ -1064,13 +2348,24 @@ export function SolarDesigner(props: SolarDesignerProps) {
         </div>
 
         {seg && (
-          <section aria-labelledby="roof-card" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
+          <section
+            aria-labelledby="roof-card"
+            className="flex flex-col gap-3 rounded-lg border bg-card p-5"
+          >
             <div className="flex items-center justify-between gap-2">
               <h2 id="roof-card" className="text-[17px] font-bold">
                 {seg.label.split(" · ")[0]}
               </h2>
               <label className="inline-flex items-center gap-2 text-sm font-semibold">
-                <input type="checkbox" checked={seg.used} onChange={(e) => updateSeg(seg.id, (x) => ({ ...x, used: e.target.checked }))} className="size-4 accent-[var(--primary)]" /> Use this roof
+                <input
+                  type="checkbox"
+                  checked={seg.used}
+                  onChange={(e) =>
+                    updateSeg(seg.id, (x) => ({ ...x, used: e.target.checked }))
+                  }
+                  className="size-4 accent-[var(--primary)]"
+                />{" "}
+                Use this roof
               </label>
             </div>
             <div className="grid grid-cols-2 gap-2.5">
@@ -1084,51 +2379,124 @@ export function SolarDesigner(props: SolarDesignerProps) {
                   ["insetRight", "Hip inset right (m)", 0, 30],
                   ["shadeFactor", "Shade factor (0–1)", 0.01, 1],
                 ] as const
-              ).map(([key, label, min, max]) => (
-                <label key={key} className="flex flex-col gap-1 text-[13px] font-semibold text-ink-2">
-                  {label}
-                  <input
-                    type="number"
-                    step={key === "shadeFactor" ? 0.01 : 0.1}
-                    min={min}
-                    max={max}
-                    value={seg[key]}
-                    onChange={(e) => {
-                      const v = Number(e.target.value);
-                      if (!Number.isFinite(v) || v < min || v > max) return;
-                      updateSeg(seg.id, (x) => {
-                        const next = { ...x, [key]: v };
-                        if (key === "azimuth") next.label = `${x.label.split(" · ")[0]} · ${facing(v)}`;
-                        // Changing the roof's shape drops panels that no longer fit.
-                        if (["width", "depth", "insetLeft", "insetRight"].includes(key)) next.panels = x.panels.filter((p) => rectFits(p, polygonOf(next), setback ?? 0));
-                        return next;
-                      });
-                    }}
-                    className="h-10 rounded-md border border-input bg-card px-3 text-sm font-normal text-foreground"
-                  />
-                </label>
-              ))}
+              )
+                .filter(
+                  ([key]) =>
+                    !seg.outline ||
+                    !["width", "depth", "insetLeft", "insetRight"].includes(
+                      key,
+                    ),
+                )
+                .map(([key, label, min, max]) => (
+                  <label
+                    key={key}
+                    className="flex flex-col gap-1 text-[13px] font-semibold text-ink-2"
+                  >
+                    {label}
+                    <input
+                      type="number"
+                      step={key === "shadeFactor" ? 0.01 : 0.1}
+                      min={min}
+                      max={max}
+                      value={seg[key]}
+                      onChange={(e) => {
+                        const v = Number(e.target.value);
+                        if (!Number.isFinite(v) || v < min || v > max) return;
+                        updateSeg(seg.id, (x) => {
+                          // A drawn roof keeps its corners over the photo when its pitch or facing changes.
+                          const next =
+                            x.outline && (key === "pitch" || key === "azimuth")
+                              ? reorientFace(
+                                  x,
+                                  key === "pitch" ? v : x.pitch,
+                                  key === "azimuth" ? v : x.azimuth,
+                                )
+                              : { ...x, [key]: v };
+                          if (
+                            x.outline &&
+                            (key === "pitch" || key === "azimuth")
+                          )
+                            next.panels = x.panels.filter((p) =>
+                              rectFits(p, polygonOf(next), setback ?? 0),
+                            );
+                          if (key === "azimuth")
+                            next.label = `${x.label.split(" · ")[0]} · ${facing(v)}`;
+                          // Changing the roof's shape drops panels that no longer fit.
+                          if (
+                            [
+                              "width",
+                              "depth",
+                              "insetLeft",
+                              "insetRight",
+                            ].includes(key)
+                          )
+                            next.panels = x.panels.filter((p) =>
+                              rectFits(p, polygonOf(next), setback ?? 0),
+                            );
+                          return next;
+                        });
+                      }}
+                      className="h-10 rounded-md border border-input bg-card px-3 text-sm font-normal text-foreground"
+                    />
+                  </label>
+                ))}
               <label className="flex items-center gap-2 self-end pb-2 text-sm font-semibold">
-                <input type="checkbox" checked={seg.landscape} onChange={(e) => updateSeg(seg.id, (x) => ({ ...x, landscape: e.target.checked }))} className="size-4 accent-[var(--primary)]" /> Landscape panels
+                <input
+                  type="checkbox"
+                  checked={seg.landscape}
+                  onChange={(e) =>
+                    updateSeg(seg.id, (x) => ({
+                      ...x,
+                      landscape: e.target.checked,
+                    }))
+                  }
+                  className="size-4 accent-[var(--primary)]"
+                />{" "}
+                Landscape panels
               </label>
             </div>
-            {seg.suggestedPanels != null && <p className="text-[13px] text-muted-foreground">Google suggests up to {seg.suggestedPanels} panels on this roof.</p>}
+            <p className="text-[13px] text-muted-foreground">
+              {Math.round(faceArea(seg) * 10) / 10} m² of roof
+              {seg.outline
+                ? " · drawn shape: drag its corners on the plan to adjust"
+                : " · drag its corners on the plan to reshape it"}
+            </p>
+            {seg.suggestedPanels != null && (
+              <p className="text-[13px] text-muted-foreground">
+                Google suggests up to {seg.suggestedPanels} panels on this roof.
+              </p>
+            )}
             <div className="flex flex-wrap gap-2">
-              <button type="button" onClick={() => fill(seg)} className="inline-flex h-9 items-center gap-1.5 rounded-md border border-input px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle">
-                <Sparkles className="size-4" aria-hidden /> Auto-fill
+              <button
+                type="button"
+                onClick={() => fill(seg)}
+                className="inline-flex h-9 items-center gap-1.5 rounded-md bg-primary px-3 text-[13px] font-semibold text-primary-foreground hover:bg-primary-hover"
+              >
+                <Sparkles className="size-4" aria-hidden /> Fill panels
               </button>
-              <button type="button" onClick={() => updateSeg(seg.id, (x) => ({ ...x, panels: [] }))} className="inline-flex h-9 items-center rounded-md border border-input px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle">
+              <button
+                type="button"
+                onClick={() => updateSeg(seg.id, (x) => ({ ...x, panels: [] }))}
+                className="inline-flex h-9 items-center rounded-md border border-input px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle"
+              >
                 Clear panels
               </button>
               {seg.obstructions.length > 0 && (
-                <button type="button" onClick={() => updateSeg(seg.id, (x) => ({ ...x, obstructions: [] }))} className="inline-flex h-9 items-center rounded-md border border-input px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle">
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateSeg(seg.id, (x) => ({ ...x, obstructions: [] }))
+                  }
+                  className="inline-flex h-9 items-center rounded-md border border-input px-3 text-[13px] font-semibold text-ink-2 hover:bg-surface-subtle"
+                >
                   Clear obstructions
                 </button>
               )}
               <button
                 type="button"
                 onClick={() => {
-                  if (!window.confirm(`Delete ${seg.label.split(" · ")[0]}?`)) return;
+                  if (!window.confirm(`Delete ${seg.label.split(" · ")[0]}?`))
+                    return;
                   setSegments((all) => all.filter((s) => s.id !== seg.id));
                   setSelectedSeg(null);
                 }}
@@ -1140,7 +2508,10 @@ export function SolarDesigner(props: SolarDesignerProps) {
           </section>
         )}
 
-        <section aria-labelledby="equipment" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
+        <section
+          aria-labelledby="equipment"
+          className="flex flex-col gap-3 rounded-lg border bg-card p-5"
+        >
           <h2 id="equipment" className="text-[17px] font-bold">
             Equipment
           </h2>
@@ -1150,26 +2521,70 @@ export function SolarDesigner(props: SolarDesignerProps) {
             value={panelId ?? ""}
             onChange={(v) => setPanelId(v || null)}
             options={props.panels}
-            empty="Add panels in Settings › Products"
+            empty="No panels yet: find one below"
           />
+          {pickPanel || !props.panels.length ? (
+            <PanelPicker
+              onPicked={(id, note) => {
+                setPanelId(id);
+                setPickPanel(false);
+                router.refresh();
+                flash(
+                  note ??
+                    "Panel chosen. Press Fill panels, or use the Panels tool to place them.",
+                );
+              }}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => setPickPanel(true)}
+              className="w-fit text-[13px] font-semibold text-primary hover:underline"
+            >
+              Find another panel in the library
+            </button>
+          )}
           <EquipmentSelect
             id="eq-inverter"
             label="Inverter"
             value={inverterChoice}
             onChange={setInverterChoice}
             options={props.inverters}
-            auto={autoInverter ? `Auto-match: ${autoInverter.name}` : "Auto-match (no inverter fits yet)"}
+            auto={
+              autoInverter
+                ? `Auto-match: ${autoInverter.name}`
+                : "Auto-match (no inverter fits yet)"
+            }
             empty="Add inverters in Settings › Products"
             hint={result.dcAc ? `DC/AC ${result.dcAc}` : undefined}
           />
           <div className="flex gap-2.5">
             <div className="flex-1">
-              <EquipmentSelect id="eq-battery" label="Battery" value={batteryId ?? ""} onChange={(v) => setBatteryId(v || null)} options={props.batteries} none="No battery" empty="Add batteries in Settings › Products" />
+              <EquipmentSelect
+                id="eq-battery"
+                label="Battery"
+                value={batteryId ?? ""}
+                onChange={(v) => setBatteryId(v || null)}
+                options={props.batteries}
+                none="No battery"
+                empty="Add batteries in Settings › Products"
+              />
             </div>
             {batteryId && (
               <label className="flex w-20 flex-col gap-1.5 text-[13px] font-semibold text-ink-2">
                 Qty
-                <input type="number" min={1} max={10} value={batteryCount} onChange={(e) => setBatteryCount(Math.max(1, Math.min(10, Number(e.target.value) || 1)))} className="h-10 rounded-md border border-input px-3 text-sm font-normal" />
+                <input
+                  type="number"
+                  min={1}
+                  max={10}
+                  value={batteryCount}
+                  onChange={(e) =>
+                    setBatteryCount(
+                      Math.max(1, Math.min(10, Number(e.target.value) || 1)),
+                    )
+                  }
+                  className="h-10 rounded-md border border-input px-3 text-sm font-normal"
+                />
               </label>
             )}
           </div>
@@ -1181,10 +2596,21 @@ export function SolarDesigner(props: SolarDesignerProps) {
             auto={wired.strings.length ? null : result.strings}
             check={result.stringCheck}
             mpptCount={mpptCount}
-            onMppt={(n, mppt) => setPlanStrings({ strings: (stringPlan?.strings ?? []).map((s, i) => (i === n - 1 ? { mppt } : s)) })}
+            onMppt={(n, mppt) =>
+              setPlanStrings({
+                strings: (stringPlan?.strings ?? []).map((s, i) =>
+                  i === n - 1 ? { mppt } : s,
+                ),
+              })
+            }
             onAutoAssign={autoAssign}
             onClear={() => {
-              setSegments((all) => all.map((s) => ({ ...s, panels: s.panels.map((p) => ({ ...p, s: null })) })));
+              setSegments((all) =>
+                all.map((s) => ({
+                  ...s,
+                  panels: s.panels.map((p) => ({ ...p, s: null })),
+                })),
+              );
               setPlanStrings(null);
             }}
             onWireByHand={() => {
@@ -1194,63 +2620,157 @@ export function SolarDesigner(props: SolarDesignerProps) {
           />
         )}
 
-        <SitePlanCard markup={markup} selected={selectedItem} onSelect={setSelectedItem} onChange={updateMarkup} />
+        <SitePlanCard
+          markup={markup}
+          selected={selectedItem}
+          onSelect={setSelectedItem}
+          onChange={updateMarkup}
+        />
 
-        <section aria-labelledby="results" className="flex flex-col gap-4 rounded-lg border bg-card p-5">
+        <section
+          aria-labelledby="results"
+          className="flex flex-col gap-4 rounded-lg border bg-card p-5"
+        >
           <div className="flex items-center justify-between">
             <h2 id="results" className="text-[17px] font-bold">
               Results
             </h2>
-            <span className="text-[13px] font-semibold text-ink-3">MCS method</span>
+            <span className="text-[13px] font-semibold text-ink-3">
+              MCS method
+            </span>
           </div>
           <div className="rounded-[10px] bg-accent-tint p-4">
-            <p className="text-sm font-medium text-accent-strong">Annual generation</p>
-            <p className="stat text-[32px] leading-tight font-bold text-accent-strong">{result.annualKwh !== null ? `${result.annualKwh.toLocaleString("en-GB")} kWh` : "—"}</p>
+            <p className="text-sm font-medium text-accent-strong">
+              Annual generation
+            </p>
+            <p className="stat text-[32px] leading-tight font-bold text-accent-strong">
+              {result.annualKwh !== null
+                ? `${result.annualKwh.toLocaleString("en-GB")} kWh`
+                : "—"}
+            </p>
             {props.saved?.pvgisKwh && result.annualKwh ? (
               <p className="text-[13px] font-medium text-accent-strong">
-                PVGIS cross-check {props.saved.pvgisKwh.toLocaleString("en-GB")} kWh ({props.saved.pvgisKwh >= result.annualKwh ? "+" : ""}
-                {(((props.saved.pvgisKwh - result.annualKwh) / result.annualKwh) * 100).toFixed(1)}%)
+                PVGIS cross-check {props.saved.pvgisKwh.toLocaleString("en-GB")}{" "}
+                kWh ({props.saved.pvgisKwh >= result.annualKwh ? "+" : ""}
+                {(
+                  ((props.saved.pvgisKwh - result.annualKwh) /
+                    result.annualKwh) *
+                  100
+                ).toFixed(1)}
+                %)
               </p>
             ) : (
-              result.annualKwh === null && <p className="text-[13px] text-accent-strong">Needs your MCS tables (see below).</p>
+              result.annualKwh === null && (
+                <p className="text-[13px] text-accent-strong">
+                  Needs your MCS tables (see below).
+                </p>
+              )
             )}
             {props.saved?.googleKwh && result.annualKwh ? (
               <p className="text-[13px] font-medium text-accent-strong">
-                Google Solar estimate {props.saved.googleKwh.toLocaleString("en-GB")} kWh DC ({props.saved.googleKwh >= result.annualKwh ? "+" : ""}
-                {(((props.saved.googleKwh - result.annualKwh) / result.annualKwh) * 100).toFixed(1)}%)
+                Google Solar estimate{" "}
+                {props.saved.googleKwh.toLocaleString("en-GB")} kWh DC (
+                {props.saved.googleKwh >= result.annualKwh ? "+" : ""}
+                {(
+                  ((props.saved.googleKwh - result.annualKwh) /
+                    result.annualKwh) *
+                  100
+                ).toFixed(1)}
+                %)
               </p>
             ) : null}
-            {props.saved?.imageryDate && <p className="text-xs text-accent-strong/80">Aerial imagery from {new Date(props.saved.imageryDate).toLocaleDateString("en-GB", { month: "long", year: "numeric" })}</p>}
+            {props.saved?.imageryDate && (
+              <p className="text-xs text-accent-strong/80">
+                Aerial imagery from{" "}
+                {new Date(props.saved.imageryDate).toLocaleDateString("en-GB", {
+                  month: "long",
+                  year: "numeric",
+                })}
+              </p>
+            )}
           </div>
           <dl className="grid grid-cols-2 gap-4">
-            <Figure label="System size" value={`${result.kWp.toFixed(2)} kWp`} />
-            <Figure label="Self-use" value={result.selfUseWithBattery !== null ? `${pct(result.selfUse)} → ${pct(result.selfUseWithBattery)}` : pct(result.selfUse)} sub={result.selfUseWithBattery !== null ? "with battery" : undefined} />
-            <Figure label="Yearly saving" value={result.yearlySavingPence !== null ? formatPence(Math.round(result.yearlySavingPence / 100) * 100) : "—"} />
-            {props.hasEv && <Figure label="EV miles from solar" value={result.evMiles !== null ? result.evMiles.toLocaleString("en-GB") : "—"} />}
+            <Figure
+              label="System size"
+              value={`${result.kWp.toFixed(2)} kWp`}
+            />
+            <Figure
+              label="Self-use"
+              value={
+                result.selfUseWithBattery !== null
+                  ? `${pct(result.selfUse)} → ${pct(result.selfUseWithBattery)}`
+                  : pct(result.selfUse)
+              }
+              sub={
+                result.selfUseWithBattery !== null ? "with battery" : undefined
+              }
+            />
+            <Figure
+              label="Yearly saving"
+              value={
+                result.yearlySavingPence !== null
+                  ? formatPence(
+                      Math.round(result.yearlySavingPence / 100) * 100,
+                    )
+                  : "—"
+              }
+            />
+            {props.hasEv && (
+              <Figure
+                label="EV miles from solar"
+                value={
+                  result.evMiles !== null
+                    ? result.evMiles.toLocaleString("en-GB")
+                    : "—"
+                }
+              />
+            )}
           </dl>
-          <button type="button" onClick={() => setShowBreakdown((v) => !v)} aria-expanded={showBreakdown} className="self-start text-sm font-semibold text-primary hover:text-accent-strong">
+          <button
+            type="button"
+            onClick={() => setShowBreakdown((v) => !v)}
+            aria-expanded={showBreakdown}
+            className="self-start text-sm font-semibold text-primary hover:text-accent-strong"
+          >
             {showBreakdown ? "Hide breakdown" : "See monthly breakdown →"}
           </button>
           {showBreakdown && (
             <div className="flex flex-col gap-3">
               {props.saved?.pvgisMonthly ? (
                 <figure className="flex flex-col gap-1">
-                  <div className="flex h-24 items-end gap-1" role="img" aria-label={`Monthly generation (PVGIS): ${props.saved.pvgisMonthly.map((v, i) => `${MONTHS[i]} ${v} kWh`).join(", ")}`}>
+                  <div
+                    className="flex h-24 items-end gap-1"
+                    role="img"
+                    aria-label={`Monthly generation (PVGIS): ${props.saved.pvgisMonthly.map((v, i) => `${MONTHS[i]} ${v} kWh`).join(", ")}`}
+                  >
                     {props.saved.pvgisMonthly.map((v, i) => (
-                      <span key={i} className="flex-1 rounded-t-sm bg-primary" style={{ height: `${(v / Math.max(...props.saved!.pvgisMonthly!)) * 100}%` }} />
+                      <span
+                        key={i}
+                        className="flex-1 rounded-t-sm bg-primary"
+                        style={{
+                          height: `${(v / Math.max(...props.saved!.pvgisMonthly!)) * 100}%`,
+                        }}
+                      />
                     ))}
                   </div>
-                  <div className="flex gap-1 text-center text-[11px] text-muted-foreground" aria-hidden>
+                  <div
+                    className="flex gap-1 text-center text-[11px] text-muted-foreground"
+                    aria-hidden
+                  >
                     {MONTHS.map((m, i) => (
                       <span key={i} className="flex-1">
                         {m}
                       </span>
                     ))}
                   </div>
-                  <figcaption className="text-xs text-muted-foreground">Monthly profile from PVGIS, kWh.</figcaption>
+                  <figcaption className="text-xs text-muted-foreground">
+                    Monthly profile from PVGIS, kWh.
+                  </figcaption>
                 </figure>
               ) : (
-                <p className="text-[13px] text-muted-foreground">The monthly chart appears once PVGIS has run for this design.</p>
+                <p className="text-[13px] text-muted-foreground">
+                  The monthly chart appears once PVGIS has run for this design.
+                </p>
               )}
               <table className="w-full text-[13px]">
                 <thead className="text-left text-ink-3">
@@ -1258,7 +2778,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
                     <th className="py-1 font-semibold">Roof</th>
                     <th className="py-1 text-right font-semibold">Panels</th>
                     <th className="py-1 text-right font-semibold">kWp</th>
-                    <th className="py-1 text-right font-semibold">Pitch / facing</th>
+                    <th className="py-1 text-right font-semibold">
+                      Pitch / facing
+                    </th>
                     <th className="py-1 text-right font-semibold">SF</th>
                     <th className="py-1 text-right font-semibold">kWh/yr</th>
                   </tr>
@@ -1273,7 +2795,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
                         {Math.round(a.pitch)}° / {Math.round(a.azimuth)}°
                       </td>
                       <td className="py-1.5 text-right">{a.shadeFactor}</td>
-                      <td className="py-1.5 text-right">{a.annualKwh ?? "—"}</td>
+                      <td className="py-1.5 text-right">
+                        {a.annualKwh ?? "—"}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -1283,21 +2807,32 @@ export function SolarDesigner(props: SolarDesignerProps) {
         </section>
 
         {g99 && result.connection && (
-          <section className="flex gap-3 rounded-lg border border-warning-border bg-warning-tint p-5" aria-labelledby="g99">
-            <AlertTriangle className="size-5 shrink-0 text-warning" aria-hidden />
+          <section
+            className="flex gap-3 rounded-lg border border-warning-border bg-warning-tint p-5"
+            aria-labelledby="g99"
+          >
+            <AlertTriangle
+              className="size-5 shrink-0 text-warning"
+              aria-hidden
+            />
             <div>
               <h2 id="g99" className="font-bold text-warning-text">
                 G99 application needed
               </h2>
               <p className="text-sm text-warning-text">
-                Export capacity is {result.exportKw} kW, over {result.connection.thresholdKw} kW. Apply to the DNO before install; it joins the paperwork list when paperwork arrives.
+                Export capacity is {result.exportKw} kW, over{" "}
+                {result.connection.thresholdKw} kW. Apply to the DNO before
+                install; it joins the paperwork list when paperwork arrives.
               </p>
             </div>
           </section>
         )}
 
         {result.notes.length > 0 && (
-          <section aria-labelledby="needs" className="flex flex-col gap-2 rounded-lg border border-info/30 bg-info-tint p-5">
+          <section
+            aria-labelledby="needs"
+            className="flex flex-col gap-2 rounded-lg border border-info/30 bg-info-tint p-5"
+          >
             <h2 id="needs" className="text-sm font-bold text-info-text">
               To finish the figures
             </h2>
@@ -1313,7 +2848,15 @@ export function SolarDesigner(props: SolarDesignerProps) {
   );
 }
 
-function Figure({ label, value, sub }: { label: string; value: string; sub?: string }) {
+function Figure({
+  label,
+  value,
+  sub,
+}: {
+  label: string;
+  value: string;
+  sub?: string;
+}) {
   return (
     <div>
       <dt className="text-sm text-ink-3">{label}</dt>
@@ -1346,7 +2889,19 @@ function EquipmentSelect({
 }) {
   const chosen = options.find((o) => o.id === value);
   const detail = chosen
-    ? [chosen.best?.costPence != null ? `${formatPence(chosen.best.costPence)} each` : null, chosen.best ? (chosen.best.inStock ? `in stock at ${chosen.best.supplierName}` : `from ${chosen.best.supplierName}`) : "no supplier price", hint].filter(Boolean).join(" · ")
+    ? [
+        chosen.best?.costPence != null
+          ? `${formatPence(chosen.best.costPence)} each`
+          : null,
+        chosen.best
+          ? chosen.best.inStock
+            ? `in stock at ${chosen.best.supplierName}`
+            : `from ${chosen.best.supplierName}`
+          : "no supplier price",
+        hint,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : hint;
   return (
     <div className="flex flex-col gap-1.5">
@@ -1354,9 +2909,16 @@ function EquipmentSelect({
         {label}
       </label>
       {options.length === 0 ? (
-        <p className="rounded-md border border-dashed border-input px-3 py-2 text-[13px] text-muted-foreground">{empty}</p>
+        <p className="rounded-md border border-dashed border-input px-3 py-2 text-[13px] text-muted-foreground">
+          {empty}
+        </p>
       ) : (
-        <Select id={id} value={value} onChange={(e) => onChange(e.target.value)} className="h-11">
+        <Select
+          id={id}
+          value={value}
+          onChange={(e) => onChange(e.target.value)}
+          className="h-11"
+        >
           {auto && <option value="auto">{auto}</option>}
           {none && <option value="">{none}</option>}
           {options.map((o) => (
@@ -1366,18 +2928,44 @@ function EquipmentSelect({
           ))}
         </Select>
       )}
-      {detail && <span className="text-[13px] text-muted-foreground">{detail}</span>}
+      {detail && (
+        <span className="text-[13px] text-muted-foreground">{detail}</span>
+      )}
     </div>
   );
 }
 
 /** A small text label with a white backing, drawn in plan metres. */
-function PlanLabel({ x, y, text, colour }: { x: number; y: number; text: string; colour: string }) {
+function PlanLabel({
+  x,
+  y,
+  text,
+  colour,
+}: {
+  x: number;
+  y: number;
+  text: string;
+  colour: string;
+}) {
   const w = text.length * 0.27 + 0.5;
   return (
     <g transform={`translate(${x} ${y})`} pointerEvents="none">
-      <rect x={-w / 2} y={-0.42} width={w} height={0.8} rx={0.18} fill="#ffffff" opacity={0.92} />
-      <text y={0.18} fontSize={0.5} fontWeight={600} textAnchor="middle" fill={colour}>
+      <rect
+        x={-w / 2}
+        y={-0.42}
+        width={w}
+        height={0.8}
+        rx={0.18}
+        fill="#ffffff"
+        opacity={0.92}
+      />
+      <text
+        y={0.18}
+        fontSize={0.5}
+        fontWeight={600}
+        textAnchor="middle"
+        fill={colour}
+      >
         {text}
       </text>
     </g>
