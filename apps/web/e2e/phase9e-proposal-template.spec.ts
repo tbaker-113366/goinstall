@@ -16,21 +16,21 @@ test("an admin designs the proposal's cover and pages", async ({ page }) => {
   await page.getByLabel("Cover photo", { exact: true }).setInputFiles(path.join(process.cwd(), "e2e", "fixtures", "site-photo.png"));
   await expect(page.getByAltText("Cover photo: chosen image")).toBeVisible();
 
-  // Reviews: switch on, add one.
-  await page.getByRole("checkbox", { name: "Show Reviews" }).check();
-  await page.getByRole("button", { name: /^Reviews/ }).click();
-  await page.getByRole("button", { name: "Add review" }).click();
-  await page.getByLabel("Review 1 name").fill("Sarah P.");
-  await page.getByLabel("Review 1 location").fill("Bristol");
-  await page.getByLabel("Review 1 text").fill("Tidy, quick and explained everything.");
+  // Testimonials: switch on, add one.
+  await page.getByRole("checkbox", { name: "Show Testimonials" }).check();
+  await page.getByRole("button", { name: /^Testimonials/ }).click();
+  await page.getByRole("button", { name: "Add testimonial" }).click();
+  await page.getByLabel("Testimonial 1 name").fill("Sarah P.");
+  await page.getByLabel("Testimonial 1 location").fill("Bristol");
+  await page.getByLabel("Testimonial 1 text").fill("Tidy, quick and explained everything.");
   // Accreditations: switch on, add one, and move it above the quote.
   await page.getByRole("checkbox", { name: "Show Accreditations" }).check();
   await page.getByRole("button", { name: /^Accreditations/ }).click();
   await page.getByRole("button", { name: "Add accreditation" }).click();
   await page.getByLabel("Accreditation 1 name").fill("NICEIC");
   await page.getByLabel("Accreditation 1 number").fill("A123456");
-  // A custom page.
-  await page.getByRole("button", { name: "Add a custom page" }).click();
+  // A text section.
+  await page.getByLabel("Add a section").selectOption("text");
   await page.getByRole("textbox", { name: "Heading" }).last().fill("Our guarantee");
   await page.getByRole("textbox", { name: "Text", exact: true }).fill("Ten years on our workmanship.");
   await page.getByRole("button", { name: "Save proposal template" }).click();

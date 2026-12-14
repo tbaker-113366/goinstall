@@ -61,9 +61,18 @@ design rules: never invent rule values).
 - Terms and conditions: text and/or a PDF in Settings › Terms & conditions,
   attached to every proposal (and its email) and accepted on signing.
 - Proposal template (Settings › Proposal template): a front cover and
-  pages around the quote (About us, reviews, featured work, accreditations,
-  custom text), ordered and switched on by the company; empty pages are left
-  out. Drafts use the current template; sent proposals keep theirs.
+  sections around the quote (cover letter, About us, testimonials, featured
+  work, accreditations, text, images, "Your savings"), ordered and switched
+  on by the company; empty sections are left out. The cover has a style
+  (overlay, plain, split, panel) and a colour (the brand colour by default).
+  Each draft can be customised before it's sent (proposal page › Layout ›
+  Customise layout, admins and office): its own copy
+  (`proposals.template_custom`), kept when sent and carried to the next
+  version; "Use the company template" goes back. Otherwise drafts use the
+  current template; sent proposals keep theirs. "Your savings" moves the
+  bills, 20-year figures and carbon out of the quote (solar only; left out
+  without savings figures). The cover letter's {first_name}, {name} and
+  {address} are filled in and it's signed by name and role.
 - Schedule: one calendar (day / week / month) with a team filter; clicking a
   booking shows it with Reschedule and Notify customer.
   Engineers layout (day/week, `?by=engineer`): a row per installer or

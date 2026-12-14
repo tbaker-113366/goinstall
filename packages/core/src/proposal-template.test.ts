@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { coverHeadline, defaultTemplate, normaliseTemplate, templateFileIds, visiblePages } from "./proposal-template";
+import { coverHeadline, defaultTemplate, letterGreeting, normaliseTemplate, templateFileIds, visiblePages } from "./proposal-template";
 
 const photo = "11111111-1111-4111-8111-111111111111";
 
@@ -28,7 +28,7 @@ describe("proposal template", () => {
         { type: "text", title: "Our guarantee", intro: "Ten years on workmanship." },
       ],
     });
-    expect(t.cover).toEqual({ enabled: true, headline: "Your solar proposal, {first_name}", subheading: null, imageFileId: null });
+    expect(t.cover).toEqual({ enabled: true, style: "overlay", colour: null, headline: "Your solar proposal, {first_name}", subheading: null, imageFileId: null });
     expect(t.pages.map((p) => p.type)).toEqual(["reviews", "quote", "featured_work", "text"]);
     expect(t.pages[0]!.reviews).toEqual([{ name: "Jo", location: null, rating: null, text: "Great job" }]);
     expect(t.pages[0]!.link).toBeNull();
@@ -43,5 +43,32 @@ describe("proposal template", () => {
     expect(visiblePages(t, { about: false }).map((p) => p.type)).toEqual(["quote", "text"]);
     expect(coverHeadline({ ...t, cover: { ...t.cover, headline: "Solar for {address}, {first_name}" } }, { firstName: "Grace", name: "Grace Okafor", address: "27 Henleaze Gardens", fallback: "x" })).toBe("Solar for 27 Henleaze Gardens, Grace");
     expect(coverHeadline(t, { firstName: "G", name: "G", address: null, fallback: "Solar for 27 Henleaze Gardens" })).toBe("Solar for 27 Henleaze Gardens");
+  });
+
+  it("keeps the cover style and colour, a signed cover letter, images and the savings page", () => {
+    const t = normaliseTemplate({
+      cover: { style: "split", colour: "#1d5c4a" },
+      pages: [
+        { type: "letter", intro: "Lovely to meet you on Tuesday.", signature: { name: " David Clarke ", role: "Director" } },
+        { type: "quote" },
+        { type: "image", images: [{ fileId: photo, caption: "Your roof" }, { fileId: "nope" }] },
+        { type: "image", title: "Similar installs", images: [] },
+        { type: "savings" },
+        { type: "savings" },
+        { type: "letter", intro: "A second letter is dropped" },
+      ],
+    });
+    expect([t.cover.style, t.cover.colour]).toEqual(["split", "#1D5C4A"]);
+    expect(normaliseTemplate({ cover: { style: "wavy", colour: "red" } }).cover).toMatchObject({ style: "overlay", colour: null });
+    expect(t.pages.map((p) => p.type)).toEqual(["letter", "quote", "image", "image", "savings"]);
+    expect(t.pages[0]!.signature).toEqual({ name: "David Clarke", role: "Director" });
+    expect(t.pages[2]!.images).toEqual([{ fileId: photo, caption: "Your roof" }]);
+    expect(templateFileIds(t)).toEqual([photo]);
+    // An empty images page and the savings page without savings figures are left out.
+    expect(visiblePages(t, { about: false }).map((p) => p.type)).toEqual(["letter", "quote", "image"]);
+    expect(visiblePages(t, { about: false, savings: true }).map((p) => p.type)).toEqual(["letter", "quote", "image", "savings"]);
+    const who = { firstName: "Nadia", name: "Nadia Smith", address: "20 Kira Road" };
+    expect(letterGreeting(t.pages[0]!, who)).toBe("Dear Nadia,");
+    expect(letterGreeting({ ...t.pages[0]!, title: "Hello {name}" }, who)).toBe("Hello Nadia Smith");
   });
 });

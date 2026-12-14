@@ -1,4 +1,4 @@
-import { customerLines, formatPence, paybackLabel, paybackYears, proposalReference, proposalTotals, SECTION_LABELS, type LineDisplay, type ProposalSection, type ProposalSurveySection, type ProposalSummary, type TemplatePageType } from "@goinstall/core";
+import { customerLines, formatPence, paybackLabel, paybackYears, proposalReference, proposalTotals, SECTION_LABELS, type LineDisplay, type ProposalSection, type ProposalSurveySection, type ProposalSummary, type CoverStyle, type TemplatePageType } from "@goinstall/core";
 import { AssumptionsSection, BillsSection, EnvironmentSection, FinanceSection, LayoutImage, McsSection, SystemSection } from "./proposal-sections";
 import { formatDate } from "@/lib/utils";
 
@@ -28,8 +28,11 @@ export interface ProposalView {
   /** The customer's survey answers by section, with the installer's note beside each. */
   survey?: ProposalSurveySection[];
   /** The company's terms PDF attached to this proposal (signed URL). */
-  termsFile?: { url: string; name: string } | null;  /** The front cover from the template (Settings › Proposal). */
-  cover?: { headline: string; subheading: string | null; imageUrl: string | null } | null;
+  termsFile?: { url: string; name: string } | null;
+  /** The front cover from the template (Settings › Proposal, or customised on this proposal). */
+  cover?: { headline: string; subheading: string | null; imageUrl: string | null; style?: CoverStyle } | null;
+  /** The cover and accent colour: the proposal's own, else the company's brand colour. */
+  accent?: string | null;
   /** The pages in the company's order; "quote" is the quote itself. Without a template: the quote, then About us. */
   pages?: ProposalPageView[];
 }
@@ -43,6 +46,10 @@ export interface ProposalPageView {
   reviews: { name: string; location: string | null; rating: number | null; text: string }[];
   work: { title: string; description: string | null; photoUrl: string | null }[];
   accreditations: { name: string; number: string | null; logoUrl: string | null }[];
+  images?: { url: string; caption: string | null }[];
+  /** Cover letter: the text with the customer's details filled in, and who signs it. */
+  body?: string | null;
+  signature?: { name: string; role: string | null } | null;
 }
 
 const SECTIONS: ProposalSection[] = ["solar", "battery", "ev", "installation"];
@@ -108,9 +115,12 @@ export function ProposalDocument({ p }: { p: ProposalView }) {
     { id: "about", type: "about", title: "About us", intro: null, link: null, reviews: [], work: [], accreditations: [] },
   ];
   const ref = proposalReference(p.documentPrefix, p.number, p.version);
+  // With a "Your savings" page, the bills, 20-year figures and carbon move there from the quote.
+  const savingsPage = pages.some((pg) => pg.type === "savings");
+  const accent = p.accent && /^#[0-9a-f]{6}$/i.test(p.accent) ? p.accent : null;
   return (
-    <article className="flex flex-col overflow-hidden rounded-[14px] border bg-card" aria-label="Proposal">
-      {p.cover && <Cover p={p} reference={ref} />}
+    <article className="flex flex-col overflow-hidden rounded-[14px] border bg-card" aria-label="Proposal" style={accent ? ({ "--accent-brand": accent } as React.CSSProperties) : undefined}>
+      {p.cover && <Cover p={p} reference={ref} accent={accent} />}
       <div className="flex flex-col gap-10 p-8 max-md:p-5">
         {!p.cover && (
   <header className="flex flex-wrap items-start justify-between gap-4 border-b pb-6">
@@ -282,10 +292,34 @@ export function ProposalDocument({ p }: { p: ProposalView }) {
                     </section>
                   )}
 
-                  <BillsSection s={p.summary} />
-                  <FinanceSection s={p.summary} />
+                  {!savingsPage && <BillsSection s={p.summary} />}
+                  {!savingsPage && <FinanceSection s={p.summary} />}
                   <SystemSection s={p.summary} />
                   <McsSection s={p.summary} />
+                  {!savingsPage && <EnvironmentSection s={p.summary} />}
+                  {!savingsPage && <AssumptionsSection s={p.summary} />}
+                </section>
+              );
+            case "savings":
+              return (
+                <section key={pg.id} aria-labelledby={`page-${pg.id}`} className="flex flex-col gap-6 border-t pt-8" data-testid="page-savings">
+                  <div className="flex flex-col gap-1">
+                    <h2 id={`page-${pg.id}`} className="text-[22px] font-bold tracking-[-0.02em]">
+                      {pg.title}
+                    </h2>
+                    {pg.intro && <p className="text-ink-3">{pg.intro}</p>}
+                  </div>
+                  {tiles.some((t) => t.label === "Yearly saving" || t.label === "Payback") && (
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      {tiles
+                        .filter((t) => t.label !== "System size")
+                        .map((t) => (
+                          <Tile key={t.label} {...t} />
+                        ))}
+                    </div>
+                  )}
+                  <BillsSection s={p.summary} />
+                  <FinanceSection s={p.summary} />
                   <EnvironmentSection s={p.summary} />
                   <AssumptionsSection s={p.summary} />
                 </section>
@@ -345,43 +379,96 @@ export function ProposalDocument({ p }: { p: ProposalView }) {
   );
 }
 
-/** The front cover: the company's photo (or brand colour), logo, headline and who it's for. */
-function Cover({ p, reference }: { p: ProposalView; reference: string }) {
+/** The front cover in its style: overlay (text on the photo), plain, split (text beside the photo) or panel (photo above a colour panel). */
+function Cover({ p, reference, accent }: { p: ProposalView; reference: string; accent: string | null }) {
   const c = p.cover!;
+  const style = c.style ?? "overlay";
+  const bg = accent ? { backgroundColor: accent } : undefined;
+  const logo = (light: boolean) =>
+    p.logoUrl ? (
+      // eslint-disable-next-line @next/next/no-img-element
+      <img src={p.logoUrl} alt={`${p.companyName} logo`} className={`h-12 max-w-[180px] rounded-md object-contain p-1.5 ${light ? "bg-white/95" : ""}`} />
+    ) : (
+      <span aria-hidden className={`grid size-11 place-items-center rounded-[10px] text-sm font-bold ${light ? "bg-white/15" : "bg-foreground text-white"}`}>
+        {initials(p.companyName)}
+      </span>
+    );
+  const top = (light: boolean) => (
+    <div className="flex flex-wrap items-start justify-between gap-4">
+      <div className="flex items-center gap-3">
+        {logo(light)}
+        <div>
+          <p className="font-bold">{p.companyName}</p>
+          {p.mcsNumber && <p className={`text-[13px] ${light ? "text-white/80" : "text-ink-3"}`}>MCS certified installer · {p.mcsNumber}</p>}
+        </div>
+      </div>
+      <div className={`text-right text-[13px] ${light ? "text-white/80" : "text-ink-3"}`}>
+        <p>Proposal {reference}</p>
+        {p.validUntil && <p>Valid until {formatDate(p.validUntil, { day: "numeric", month: "long", year: "numeric" })}</p>}
+      </div>
+    </div>
+  );
+  const words = (light: boolean) => (
+    <div className="flex max-w-2xl flex-col gap-2">
+      <h2 className="text-[34px] leading-tight font-bold tracking-[-0.02em] max-md:text-[26px]" data-testid="cover-headline">
+        {c.headline}
+      </h2>
+      {c.subheading && <p className={`text-lg ${light ? "text-white/90" : "text-ink-2"}`}>{c.subheading}</p>}
+      <span aria-hidden className={`my-2 block h-0.5 w-40 ${light ? "bg-white/70" : ""}`} style={light ? undefined : { backgroundColor: accent ?? "var(--color-primary)" }} />
+      <p className={`text-sm ${light ? "text-white/80" : "text-ink-3"}`}>Prepared for {p.contactName}</p>
+    </div>
+  );
+  const photo = c.imageUrl ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img src={c.imageUrl} alt="" className="h-full w-full object-cover" />
+  ) : null;
+
+  if (style === "plain")
+    return (
+      <header className="flex min-h-[320px] flex-col justify-between gap-10 border-b p-8 max-md:p-5" data-cover-style="plain">
+        {top(false)}
+        {words(false)}
+      </header>
+    );
+  if (style === "split")
+    return (
+      <header className="grid min-h-[380px] border-b md:grid-cols-2" data-cover-style="split">
+        <div className="flex flex-col justify-between gap-10 p-8 max-md:p-5">
+          {top(false)}
+          {words(false)}
+        </div>
+        <div className={`min-h-[220px] ${accent ? "" : "bg-primary"}`} style={bg}>
+          {photo}
+        </div>
+      </header>
+    );
+  if (style === "panel")
+    return (
+      <header className="flex flex-col" data-cover-style="panel">
+        <div className="flex flex-col gap-10 p-8 max-md:p-5">{top(false)}</div>
+        {photo && <div className="h-[260px]">{photo}</div>}
+        <div className={`p-8 text-white max-md:p-5 ${accent ? "" : "bg-primary"}`} style={bg}>
+          {words(true)}
+        </div>
+      </header>
+    );
   return (
-    <header className={`relative isolate flex min-h-[380px] flex-col justify-between gap-10 overflow-hidden p-8 text-white max-md:min-h-[300px] max-md:p-5 ${c.imageUrl ? "bg-foreground" : "bg-primary"}`}>
+    <header
+      className={`relative isolate flex min-h-[380px] flex-col justify-between gap-10 overflow-hidden p-8 text-white max-md:min-h-[300px] max-md:p-5 ${c.imageUrl ? "bg-foreground" : accent ? "" : "bg-primary"}`}
+      style={c.imageUrl ? undefined : bg}
+      data-cover-style="overlay"
+    >
       {c.imageUrl && (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={c.imageUrl} alt="" className="absolute inset-0 -z-10 h-full w-full object-cover" />
       )}
-      <div aria-hidden className={`absolute inset-0 -z-10 ${c.imageUrl ? "bg-gradient-to-t from-black/80 via-black/35 to-black/20" : "bg-gradient-to-br from-black/0 to-black/25"}`} />
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="flex items-center gap-3">
-          {p.logoUrl ? (
-            // eslint-disable-next-line @next/next/no-img-element
-            <img src={p.logoUrl} alt={`${p.companyName} logo`} className="h-12 max-w-[180px] rounded-md bg-white/95 object-contain p-1.5" />
-          ) : (
-            <span aria-hidden className="grid size-11 place-items-center rounded-[10px] bg-white/15 text-sm font-bold">
-              {initials(p.companyName)}
-            </span>
-          )}
-          <div>
-            <p className="font-bold">{p.companyName}</p>
-            {p.mcsNumber && <p className="text-[13px] text-white/80">MCS certified installer · {p.mcsNumber}</p>}
-          </div>
-        </div>
-        <div className="text-right text-[13px] text-white/80">
-          <p>Proposal {reference}</p>
-          {p.validUntil && <p>Valid until {formatDate(p.validUntil, { day: "numeric", month: "long", year: "numeric" })}</p>}
-        </div>
-      </div>
-      <div className="flex max-w-2xl flex-col gap-2">
-        <h2 className="text-[34px] leading-tight font-bold tracking-[-0.02em] max-md:text-[26px]" data-testid="cover-headline">
-          {c.headline}
-        </h2>
-        {c.subheading && <p className="text-lg text-white/90">{c.subheading}</p>}
-        <p className="mt-2 text-sm text-white/80">Prepared for {p.contactName}</p>
-      </div>
+      <div
+        aria-hidden
+        className={`absolute inset-0 -z-10 ${c.imageUrl ? (accent ? "opacity-80" : "bg-gradient-to-t from-black/80 via-black/35 to-black/20") : "bg-gradient-to-br from-black/0 to-black/25"}`}
+        style={c.imageUrl && accent ? { background: `linear-gradient(to top, ${accent}F2, ${accent}66 55%, rgba(0,0,0,0.15))` } : undefined}
+      />
+      {top(true)}
+      {words(true)}
     </header>
   );
 }
@@ -398,6 +485,7 @@ function Stars({ n }: { n: number }) {
 /** Reviews, featured work, accreditations or a custom page from the template. */
 function TemplatePage({ page }: { page: ProposalPageView }) {
   const id = `page-${page.id}`;
+  if (page.type === "letter") return <LetterPage page={page} />;
   return (
     <section aria-labelledby={id} className="flex flex-col gap-4 border-t pt-8" data-testid={`page-${page.type}`}>
       <div className="flex flex-col gap-1">
@@ -407,6 +495,19 @@ function TemplatePage({ page }: { page: ProposalPageView }) {
         {page.type !== "text" && page.intro && <p className="text-ink-3">{page.intro}</p>}
       </div>
       {page.type === "text" && page.intro && <p className="max-w-3xl whitespace-pre-line text-[15px] leading-relaxed text-ink-2">{page.intro}</p>}
+      {page.type === "image" && page.images && (
+        <ul className={`grid gap-4 ${page.images.length === 1 ? "" : "sm:grid-cols-2"}`}>
+          {page.images.map((im, i) => (
+            <li key={i}>
+              <figure className="flex flex-col gap-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={im.url} alt={im.caption ?? ""} className="max-h-[520px] w-full rounded-[12px] bg-muted object-cover" />
+                {im.caption && <figcaption className="text-sm text-ink-3">{im.caption}</figcaption>}
+              </figure>
+            </li>
+          ))}
+        </ul>
+      )}
       {page.type === "reviews" && (
         <>
           <ul className="grid gap-4 md:grid-cols-2">
@@ -463,6 +564,31 @@ function TemplatePage({ page }: { page: ProposalPageView }) {
             </li>
           ))}
         </ul>
+      )}
+    </section>
+  );
+}
+
+/** The cover letter: the greeting and text, signed beside it. */
+function LetterPage({ page }: { page: ProposalPageView }) {
+  const id = `page-${page.id}`;
+  return (
+    <section aria-labelledby={id} className="grid gap-8 rounded-[12px] border border-l-4 p-8 max-md:p-5 md:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]" style={{ borderLeftColor: "var(--accent-brand, var(--color-primary))" }} data-testid="page-letter">
+      <div className="flex flex-col gap-4">
+        <h2 id={id} className="text-[22px] font-bold tracking-[-0.01em]">
+          {page.title}
+        </h2>
+        {page.body && <p className="whitespace-pre-line text-[16px] leading-relaxed text-ink-2">{page.body}</p>}
+      </div>
+      {page.signature && (
+        <div className="flex flex-col justify-start gap-1 md:pt-2">
+          <p aria-hidden className="text-[40px] leading-none text-foreground" style={{ fontFamily: '"Segoe Script", "Brush Script MT", "Snell Roundhand", cursive' }}>
+            {page.signature.name}
+          </p>
+          <span aria-hidden className="my-2 block h-0.5 w-full max-w-72" style={{ backgroundColor: "var(--accent-brand, var(--color-primary))" }} />
+          <p className="font-semibold">{page.signature.name}</p>
+          {page.signature.role && <p className="text-sm text-ink-3">{page.signature.role}</p>}
+        </div>
       )}
     </section>
   );

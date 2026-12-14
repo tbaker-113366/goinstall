@@ -111,6 +111,8 @@ export async function createProposalAction(projectId: string): Promise<{ error?:
           valid_until: validUntil ? validUntil.toISOString().slice(0, 10) : null,
           terms: company.terms_and_conditions,
           terms_file_id: company.terms_file_id,
+          // A layout customised for this customer carries on to the next version.
+          ...(latest?.template_custom && latest.template ? { template: JSON.stringify(latest.template), template_custom: true } : {}),
         })
         .returning("id")
         .executeTakeFirstOrThrow();
@@ -235,7 +237,8 @@ async function emailProposal(tx: Tx, session: Session, proposalId: string, kind:
       .set({
         status: "sent",
         // The cover and pages as they are now go out with it (and stay that way).
-        template: sql`(select proposal_template from public.companies where id = proposals.company_id)`,
+        // A layout customised for this customer is kept; otherwise the company's template.
+        template: sql`case when proposals.template_custom and proposals.template is not null then proposals.template else (select proposal_template from public.companies where id = proposals.company_id) end`,
         link_nonce: nonce,
         token_hash: hashToken(token),
         token_expires_at: new Date(Date.now() + PROPOSAL_LINK_DAYS * 86_400_000),

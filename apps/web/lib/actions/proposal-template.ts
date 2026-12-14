@@ -1,7 +1,8 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { normaliseTemplate, templateFileIds } from "@goinstall/core";
+import { normaliseTemplate, templateFileIds, type ProposalTemplate } from "@goinstall/core";
+import type { Tx } from "@goinstall/db";
 import { revalidatePath } from "next/cache";
 import { asUser } from "@/lib/auth";
 import { fileStore, signedUrls } from "@/lib/files";
@@ -10,19 +11,26 @@ import type { ActionResult } from "./crm";
 const IMAGE_TYPES: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png" };
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 
+/** Images must be the company's own proposal uploads; anything else is dropped. */
+async function keepOwnImages(tx: Tx, t: ProposalTemplate) {
+  const ids = templateFileIds(t);
+  const mine = new Set(ids.length ? (await tx.selectFrom("files").select("id").where("id", "in", ids).where("category", "=", "proposal_template").where("deleted_at", "is", null).execute()).map((f) => f.id) : []);
+  const keep = (id: string | null) => (id && mine.has(id) ? id : null);
+  t.cover.imageFileId = keep(t.cover.imageFileId);
+  for (const p of t.pages) {
+    p.work = p.work.map((w) => ({ ...w, photoFileId: keep(w.photoFileId) }));
+    p.accreditations = p.accreditations.map((a) => ({ ...a, logoFileId: keep(a.logoFileId) }));
+    p.images = p.images.filter((i) => keep(i.fileId));
+  }
+  return t;
+}
+
 /** Save the cover and pages (Settings › Proposal). Images must be the company's own uploads. */
 export async function saveProposalTemplateAction(raw: unknown): Promise<ActionResult> {
   const t = normaliseTemplate(raw);
   return asUser(
     async (tx, session) => {
-      const ids = templateFileIds(t);
-      const mine = new Set(ids.length ? (await tx.selectFrom("files").select("id").where("id", "in", ids).where("category", "=", "proposal_template").where("deleted_at", "is", null).execute()).map((f) => f.id) : []);
-      const keep = (id: string | null) => (id && mine.has(id) ? id : null);
-      t.cover.imageFileId = keep(t.cover.imageFileId);
-      for (const p of t.pages) {
-        p.work = p.work.map((w) => ({ ...w, photoFileId: keep(w.photoFileId) }));
-        p.accreditations = p.accreditations.map((a) => ({ ...a, logoFileId: keep(a.logoFileId) }));
-      }
+      await keepOwnImages(tx, t);
       await tx.updateTable("companies").set({ proposal_template: JSON.stringify(t) }).where("id", "=", session.companyId).execute();
       revalidatePath("/settings/proposal");
       return { message: "Proposal template saved. Draft proposals use it now; sent ones keep the version they were sent with." };
@@ -31,7 +39,7 @@ export async function saveProposalTemplateAction(raw: unknown): Promise<ActionRe
   );
 }
 
-/** An image for the cover, featured work or an accreditation logo (PNG or JPEG, so it also goes in the PDF). */
+/** An image for the cover, featured work, an accreditation logo or an images page (PNG or JPEG, so it also goes in the PDF). */
 export async function uploadTemplateImageAction(form: FormData): Promise<{ error?: string; fileId?: string; url?: string }> {
   const file = form.get("image");
   if (!(file instanceof File) || file.size === 0) return { error: "Choose an image." };
@@ -49,6 +57,40 @@ export async function uploadTemplateImageAction(form: FormData): Promise<{ error
         .execute();
       return { fileId: id, url: (await signedUrls([path], 3600)).get(path) ?? undefined };
     },
-    ["admin"],
+    ["admin", "office"],
+  );
+}
+
+/** This draft's own cover and pages, changed for this customer (admins and office). */
+export async function saveProposalLayoutAction(proposalId: string, raw: unknown): Promise<ActionResult> {
+  if (!/^[0-9a-f-]{36}$/i.test(proposalId)) return { error: "Proposal not found" };
+  const t = normaliseTemplate(raw);
+  return asUser(
+    async (tx) => {
+      const p = await tx.selectFrom("proposals").select(["status", "project_id"]).where("id", "=", proposalId).executeTakeFirst();
+      if (!p) return { error: "Proposal not found" };
+      if (p.status !== "draft") return { error: "This proposal has been sent: make a new version to change its layout." };
+      await keepOwnImages(tx, t);
+      await tx.updateTable("proposals").set({ template: JSON.stringify(t), template_custom: true }).where("id", "=", proposalId).execute();
+      revalidatePath(`/projects/${p.project_id}/proposal`);
+      return { message: "Layout saved for this proposal." };
+    },
+    ["admin", "office"],
+  );
+}
+
+/** Back to the company's template (Settings › Proposal template) for this draft. */
+export async function resetProposalLayoutAction(proposalId: string): Promise<ActionResult> {
+  if (!/^[0-9a-f-]{36}$/i.test(proposalId)) return { error: "Proposal not found" };
+  return asUser(
+    async (tx) => {
+      const p = await tx.selectFrom("proposals").select(["status", "project_id"]).where("id", "=", proposalId).executeTakeFirst();
+      if (!p) return { error: "Proposal not found" };
+      if (p.status !== "draft") return { error: "This proposal has been sent." };
+      await tx.updateTable("proposals").set({ template: null, template_custom: false }).where("id", "=", proposalId).execute();
+      revalidatePath(`/projects/${p.project_id}/proposal`);
+      return { message: "Using the company template again." };
+    },
+    ["admin", "office"],
   );
 }

@@ -692,6 +692,7 @@ export interface Proposals {
   survey: Generated<Json>;
   survey_notes: Generated<Json>;
   template: Json | null;
+  template_custom: Generated<boolean>;
   terms: string | null;
   terms_file_id: string | null;
   title: Generated<string>;

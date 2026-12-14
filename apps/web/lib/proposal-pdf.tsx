@@ -60,12 +60,41 @@ export interface PdfExtras {
 }
 
 /** A template page (reviews, featured work, accreditations or a custom page). */
-function TemplatePdfPage({ pg, s, images }: { pg: ProposalPageView; s: ReturnType<typeof styles>; images?: Map<string, PdfImage> }) {
+function TemplatePdfPage({ pg, s, images, brand }: { pg: ProposalPageView; s: ReturnType<typeof styles>; images?: Map<string, PdfImage>; brand: string }) {
+  if (pg.type === "letter")
+    return (
+      <View style={{ marginTop: 16, borderLeftWidth: 3, borderLeftColor: brand, paddingLeft: 12 }} wrap={false}>
+        <Text style={[s.bold, { fontSize: 13, marginBottom: 6 }]}>{pg.title}</Text>
+        {pg.body && <Text style={{ lineHeight: 1.45 }}>{pg.body}</Text>}
+        {pg.signature && (
+          <View style={{ marginTop: 14 }}>
+            <Text style={{ fontFamily: "Times-Italic", fontSize: 20 }}>{pg.signature.name}</Text>
+            <View style={{ height: 1.5, width: 160, backgroundColor: brand, marginVertical: 4 }} />
+            <Text style={s.bold}>{pg.signature.name}</Text>
+            {pg.signature.role && <Text style={s.muted}>{pg.signature.role}</Text>}
+          </View>
+        )}
+      </View>
+    );
   return (
     <View style={{ marginTop: 16 }}>
       <Text style={s.section}>{pg.title.toUpperCase()}</Text>
       {pg.intro && pg.type !== "text" && <Text style={[s.muted, { marginBottom: 4 }]}>{pg.intro}</Text>}
       {pg.type === "text" && pg.intro && <Text style={{ lineHeight: 1.4, marginTop: 4 }}>{pg.intro}</Text>}
+      {pg.type === "image" && (
+        <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
+          {(pg.images ?? []).map((_, i) => {
+            const im = images?.get(`${pg.id}:img:${i}`);
+            if (!im) return null;
+            return (
+              <View key={i} style={{ width: (pg.images?.length ?? 0) > 1 ? "48%" : "100%" }} wrap={false}>
+                <Image src={im} style={{ width: "100%", height: (pg.images?.length ?? 0) > 1 ? 150 : 280, objectFit: "cover", borderRadius: 6 }} />
+                {pg.images?.[i]?.caption && <Text style={[s.muted, { marginTop: 3 }]}>{pg.images[i]!.caption}</Text>}
+              </View>
+            );
+          })}
+        </View>
+      )}
       {pg.type === "reviews" && (
         <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, marginTop: 4 }}>
           {pg.reviews.map((r, i) => (
@@ -305,7 +334,9 @@ function ProposalPdf({ p, x }: { p: ProposalView; x: PdfExtras }) {
         {(p.pages ?? [{ type: "quote" }, { type: "about" }]).map((pg, i) => {
           if (pg.type === "quote") return <View key={`q${i}`}>{quote}</View>;
           if (pg.type === "about") return <View key={`a${i}`}>{about}</View>;
-          return <TemplatePdfPage key={`t${i}`} pg={pg as ProposalPageView} s={s} images={x.pageImages} />;
+          // The bills, 20-year figures and carbon are on the PDF's own pages after the quote.
+          if (pg.type === "savings") return null;
+          return <TemplatePdfPage key={`t${i}`} pg={pg as ProposalPageView} s={s} images={x.pageImages} brand={brand} />;
         })}
         {(p.terms || p.termsFile) && (
           <View style={s.terms}>
@@ -340,11 +371,20 @@ export async function proposalPdfResponse(c: ProposalContent) {
       const im = await loadImage(tPath(a.logoFileId));
       if (im) pageImages.set(`${pg.id}:acc:${i}`, im);
     }
+    // Keyed by position among the images shown (those whose file is still there).
+    let shown = 0;
+    for (const m of pg.images) {
+      const path = tPath(m.fileId);
+      if (!path) continue;
+      const im = await loadImage(path);
+      if (im) pageImages.set(`${pg.id}:img:${shown}`, im);
+      shown++;
+    }
   }
   const buf = await renderProposalPdf(await proposalViewWithLayout(c), {
     cover: await loadImage(tPath(c.template.cover.imageFileId)),
     pageImages,
-    brandColour: p.brand_primary_colour,
+    brandColour: c.template.cover.colour ?? p.brand_primary_colour,
     contact: [p.company_phone, p.company_email, p.company_website].filter((v): v is string => Boolean(v)),
     bank: { name: p.bank_account_name, sortCode: p.bank_sort_code, account: p.bank_account_number },
     paymentTerms: p.payment_terms,

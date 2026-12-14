@@ -1,6 +1,6 @@
 import "server-only";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { coverHeadline, firstName as firstNameOf, normaliseTemplate, pageTitle, templateFileIds, visiblePages } from "@goinstall/core";
+import { coverHeadline, fillPlaceholders, firstName as firstNameOf, letterGreeting, normaliseTemplate, pageTitle, templateFileIds, visiblePages } from "@goinstall/core";
 import { buildLinesFromDesigns, financeForSummary, proposalSurvey, shownSurvey, type ProposalSurveySection, type SurveyNotes, type CatalogueItem, type LineDisplay, type ProductCategory, type ProposalSummary, type SummaryArray, type SummaryProduct, type VatRates } from "@goinstall/core";
 import { sql, type Tx } from "@goinstall/db";
 import type { ProposalView } from "@/components/proposal-document";
@@ -191,6 +191,7 @@ export async function proposalContent(tx: Tx, proposalId: string, companyId?: st
       "co.competent_person_scheme_number",
       "pr.survey",
       "pr.template",
+      "pr.template_custom",
       "co.proposal_template",
       "p.site_address_line1 as site_line1",
       "co.mcs_number",
@@ -225,7 +226,9 @@ export async function proposalContent(tx: Tx, proposalId: string, companyId?: st
     products = (await ppq.execute()).filter((x) => x.photo_path || x.datasheet_path);
   }
   // The template: the one it was sent with, else the company's current one; and its images.
-  const template = normaliseTemplate(opts.companyTemplate ? proposal.proposal_template : (proposal.template ?? proposal.proposal_template));
+  // Drafts use the company's current template unless customised for this customer.
+  const own = proposal.template && (proposal.template_custom || proposal.status !== "draft");
+  const template = normaliseTemplate(opts.companyTemplate ? proposal.proposal_template : own ? proposal.template : proposal.proposal_template);
   const ids = templateFileIds(template);
   let templateFiles: { id: string; path: string; content_type: string }[] = [];
   if (ids.length) {
@@ -342,22 +345,35 @@ export async function proposalViewWithLayout(c: ProposalContent): Promise<Propos
     return f ? (tUrls.get(f.path) ?? null) : null;
   };
   const t = c.template;
+  const who = { firstName: firstNameOf(c.proposal.contact_name), name: c.proposal.contact_name, address: c.proposal.site_line1 };
+  const brand = c.proposal.brand_primary_colour && /^#[0-9a-f]{6}$/i.test(c.proposal.brand_primary_colour) ? c.proposal.brand_primary_colour : null;
+  view.accent = t.cover.colour ?? brand;
   if (t.cover.enabled) {
     view.cover = {
-      headline: coverHeadline(t, { firstName: firstNameOf(c.proposal.contact_name), name: c.proposal.contact_name, address: c.proposal.site_line1, fallback: view.title }),
+      headline: coverHeadline(t, { ...who, fallback: view.title }),
       subheading: t.cover.subheading,
       imageUrl: img(t.cover.imageFileId),
+      style: t.cover.style,
     };
   }
-  view.pages = visiblePages(t, { about: Boolean(view.about && (view.about.text || view.about.facts.length)) }).map((pg) => ({
+  const s = view.summary;
+  // The savings page needs figures to show: the finance, or the simple yearly saving.
+  const savings = Boolean(s.finance || s.yearlySavingPence);
+  view.pages = visiblePages(t, { about: Boolean(view.about && (view.about.text || view.about.facts.length)), savings }).map((pg) => ({
     id: pg.id,
     type: pg.type,
-    title: pageTitle(pg),
+    title: pg.type === "letter" ? letterGreeting(pg, who) : pageTitle(pg),
     intro: pg.intro,
     link: pg.link,
     reviews: pg.reviews,
     work: pg.work.map((w) => ({ title: w.title, description: w.description, photoUrl: img(w.photoFileId) })),
     accreditations: pg.accreditations.map((a) => ({ name: a.name, number: a.number, logoUrl: img(a.logoFileId) })),
+    images: pg.images.flatMap((i) => {
+      const u = img(i.fileId);
+      return u ? [{ url: u, caption: i.caption }] : [];
+    }),
+    body: pg.type === "letter" && pg.intro ? fillPlaceholders(pg.intro, who) : null,
+    signature: pg.signature,
   }));
   if (c.products.length) {
     const p = await signedUrls(c.products.flatMap((x) => [x.photo_path, x.datasheet_path]).filter((x): x is string => Boolean(x)), 3600);

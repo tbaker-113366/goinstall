@@ -5,17 +5,27 @@
  * company files (ids); nothing here is filled in for the company.
  */
 
-export const TEMPLATE_PAGE_TYPES = ["quote", "about", "reviews", "featured_work", "accreditations", "text"] as const;
+export const TEMPLATE_PAGE_TYPES = ["quote", "letter", "about", "reviews", "featured_work", "accreditations", "text", "image", "savings"] as const;
 export type TemplatePageType = (typeof TEMPLATE_PAGE_TYPES)[number];
 
 export const TEMPLATE_PAGE_LABELS: Record<TemplatePageType, string> = {
   quote: "Your quote",
+  letter: "Cover letter",
   about: "About us",
-  reviews: "Reviews",
+  reviews: "Testimonials",
   featured_work: "Featured work",
   accreditations: "Accreditations",
-  text: "Custom page",
+  text: "Text",
+  image: "Images",
+  savings: "Your savings",
 };
+
+/** Pages there can be several of; the rest appear once. */
+export const REPEATABLE_PAGE_TYPES: readonly TemplatePageType[] = ["text", "image"];
+
+export const COVER_STYLES = ["overlay", "plain", "split", "panel"] as const;
+export type CoverStyle = (typeof COVER_STYLES)[number];
+export const COVER_STYLE_LABELS: Record<CoverStyle, string> = { overlay: "Overlay", plain: "Plain", split: "Split", panel: "Panel" };
 
 export interface Review {
   name: string;
@@ -38,6 +48,17 @@ export interface Accreditation {
   logoFileId: string | null;
 }
 
+export interface PageImage {
+  fileId: string;
+  caption: string | null;
+}
+
+/** Who signs the cover letter. */
+export interface Signature {
+  name: string;
+  role: string | null;
+}
+
 export interface TemplatePage {
   id: string;
   type: TemplatePageType;
@@ -50,11 +71,19 @@ export interface TemplatePage {
   reviews: Review[];
   work: WorkItem[];
   accreditations: Accreditation[];
+  /** Images page: photos with captions. */
+  images: PageImage[];
+  /** Cover letter: who it's from (the letter itself is `intro`, the greeting `title`). */
+  signature: Signature | null;
 }
 
 export interface ProposalTemplate {
   cover: {
     enabled: boolean;
+    /** Overlay: text on the photo. Plain: white with a colour rule. Split: text beside the photo. Panel: the photo above a colour panel. */
+    style: CoverStyle;
+    /** A hex colour for the cover and accents; the company's brand colour when empty. */
+    colour: string | null;
     /** e.g. "Your solar proposal". {first_name}, {name} and {address} are filled in. */
     headline: string | null;
     subheading: string | null;
@@ -63,14 +92,15 @@ export interface ProposalTemplate {
   pages: TemplatePage[];
 }
 
-export const TEMPLATE_LIMITS = { pages: 12, reviews: 12, work: 12, accreditations: 12, text: 4000, short: 160 } as const;
+export const TEMPLATE_LIMITS = { pages: 16, reviews: 12, work: 12, accreditations: 12, images: 6, text: 4000, short: 160 } as const;
 
-const page = (type: TemplatePageType, enabled: boolean): TemplatePage => ({ id: type, type, enabled, title: null, intro: null, link: null, reviews: [], work: [], accreditations: [] });
+export const blankTemplatePage = (type: TemplatePageType, id: string = type, enabled = true): TemplatePage => ({ id, type, enabled, title: null, intro: null, link: null, reviews: [], work: [], accreditations: [], images: [], signature: null });
+const page = (type: TemplatePageType, enabled: boolean): TemplatePage => blankTemplatePage(type, type, enabled);
 
 /** A new company's template: a cover, then the quote, then About us. The rest wait to be filled in. */
 export function defaultTemplate(): ProposalTemplate {
   return {
-    cover: { enabled: true, headline: null, subheading: null, imageFileId: null },
+    cover: { enabled: true, style: "overlay", colour: null, headline: null, subheading: null, imageFileId: null },
     pages: [page("quote", true), page("about", true), page("reviews", false), page("featured_work", false), page("accreditations", false)],
   };
 }
@@ -95,7 +125,14 @@ export function normaliseTemplate(raw: unknown): ProposalTemplate {
   if (!raw || typeof raw !== "object") return d;
   const r = raw as Record<string, unknown>;
   const c = (r.cover && typeof r.cover === "object" ? r.cover : {}) as Record<string, unknown>;
-  const cover = { enabled: c.enabled !== false, headline: str(c.headline), subheading: str(c.subheading, 300), imageFileId: uuid(c.imageFileId) };
+  const cover = {
+    enabled: c.enabled !== false,
+    style: COVER_STYLES.includes(c.style as CoverStyle) ? (c.style as CoverStyle) : "overlay",
+    colour: typeof c.colour === "string" && /^#[0-9a-f]{6}$/i.test(c.colour) ? c.colour.toUpperCase() : null,
+    headline: str(c.headline),
+    subheading: str(c.subheading, 300),
+    imageFileId: uuid(c.imageFileId),
+  };
   const ids = new Set<string>();
   const pages: TemplatePage[] = [];
   for (const p of Array.isArray(r.pages) ? r.pages : []) {
@@ -103,7 +140,7 @@ export function normaliseTemplate(raw: unknown): ProposalTemplate {
     const x = p as Record<string, unknown>;
     const type = TEMPLATE_PAGE_TYPES.includes(x.type as TemplatePageType) ? (x.type as TemplatePageType) : null;
     if (!type) continue;
-    if (type !== "text" && pages.some((q) => q.type === type)) continue;
+    if (!REPEATABLE_PAGE_TYPES.includes(type) && pages.some((q) => q.type === type)) continue;
     let id = str(x.id, 40) ?? type;
     while (ids.has(id)) id = `${id}-${ids.size}`;
     ids.add(id);
@@ -113,7 +150,7 @@ export function normaliseTemplate(raw: unknown): ProposalTemplate {
       type,
       enabled: type === "quote" ? true : x.enabled !== false,
       title: str(x.title),
-      intro: str(x.intro, type === "text" ? TEMPLATE_LIMITS.text : 300),
+      intro: str(x.intro, type === "text" || type === "letter" ? TEMPLATE_LIMITS.text : 300),
       link: url(x.link),
       reviews:
         type === "reviews"
@@ -136,6 +173,21 @@ export function normaliseTemplate(raw: unknown): ProposalTemplate {
               .filter((v) => v.name || v.logoFileId)
               .slice(0, TEMPLATE_LIMITS.accreditations)
           : [],
+      images:
+        type === "image"
+          ? list(x.images)
+              .map((v) => ({ fileId: uuid(v.fileId), caption: str(v.caption, 300) }))
+              .filter((v): v is PageImage => Boolean(v.fileId))
+              .slice(0, TEMPLATE_LIMITS.images)
+          : [],
+      signature:
+        type === "letter" && x.signature && typeof x.signature === "object"
+          ? (() => {
+              const g = x.signature as Record<string, unknown>;
+              const name = str(g.name);
+              return name ? { name, role: str(g.role) } : null;
+            })()
+          : null,
     });
     if (pages.length >= TEMPLATE_LIMITS.pages) break;
   }
@@ -145,7 +197,7 @@ export function normaliseTemplate(raw: unknown): ProposalTemplate {
 }
 
 /** The pages a customer sees: switched on and with something on them. */
-export function visiblePages(t: ProposalTemplate, has: { about: boolean }): TemplatePage[] {
+export function visiblePages(t: ProposalTemplate, has: { about: boolean; savings?: boolean }): TemplatePage[] {
   return t.pages.filter((p) => {
     if (!p.enabled) return false;
     switch (p.type) {
@@ -160,20 +212,33 @@ export function visiblePages(t: ProposalTemplate, has: { about: boolean }): Temp
       case "accreditations":
         return p.accreditations.length > 0;
       case "text":
+      case "letter":
         return Boolean(p.intro);
+      case "image":
+        return p.images.length > 0;
+      case "savings":
+        return Boolean(has.savings);
     }
   });
 }
 
 export const pageTitle = (p: TemplatePage) => p.title ?? TEMPLATE_PAGE_LABELS[p.type];
 
+/** {first_name}, {name} and {address} filled in (cover headline, letter greeting and text). */
+export function fillPlaceholders(text: string, v: { firstName: string; name: string; address: string | null }): string {
+  return text.replace(/\{first_name\}/g, v.firstName).replace(/\{name\}/g, v.name).replace(/\{address\}/g, v.address ?? "your home");
+}
+
+/** The cover letter's greeting: the heading, or "Dear {first_name},". */
+export const letterGreeting = (p: TemplatePage, v: { firstName: string; name: string; address: string | null }) => fillPlaceholders(p.title ?? "Dear {first_name},", v);
+
 /** The cover's headline with the customer's details filled in. */
 export function coverHeadline(t: ProposalTemplate, v: { firstName: string; name: string; address: string | null; fallback: string }): string {
   if (!t.cover.headline) return v.fallback;
-  return t.cover.headline.replace(/\{first_name\}/g, v.firstName).replace(/\{name\}/g, v.name).replace(/\{address\}/g, v.address ?? "your home");
+  return fillPlaceholders(t.cover.headline, v);
 }
 
 /** Every image the template uses, to sign or load in one go. */
 export function templateFileIds(t: ProposalTemplate): string[] {
-  return [t.cover.imageFileId, ...t.pages.flatMap((p) => [...p.work.map((w) => w.photoFileId), ...p.accreditations.map((a) => a.logoFileId)])].filter((x): x is string => Boolean(x));
+  return [t.cover.imageFileId, ...t.pages.flatMap((p) => [...p.work.map((w) => w.photoFileId), ...p.accreditations.map((a) => a.logoFileId), ...p.images.map((i) => i.fileId)])].filter((x): x is string => Boolean(x));
 }

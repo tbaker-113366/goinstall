@@ -5,6 +5,8 @@ import { z } from "zod";
 import { ActionForm, SubmitButton } from "@/components/forms";
 import { JobProfitSummary } from "@/components/job-profit";
 import { ProposalDocument } from "@/components/proposal-document";
+import { signedUrls } from "@/lib/files";
+import { LayoutCustomiser } from "./layout-customiser";
 import { proposalProfit } from "@/lib/profit";
 import { buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -94,7 +96,7 @@ export default async function ProposalPage({
   const { v } = await searchParams;
   if (!z.uuid().safeParse(id).success) notFound();
 
-  const data = await asUser(async (tx) => {
+  const data = await asUser(async (tx, session) => {
     const project = await tx
       .selectFrom("projects as p")
       .innerJoin("contacts as c", "c.id", "p.contact_id")
@@ -125,7 +127,7 @@ export default async function ProposalPage({
         .executeTakeFirst(),
       tx
         .selectFrom("companies")
-        .select(["stripe_account_id", "vat_rates", "bank_account_number"])
+        .select(["stripe_account_id", "vat_rates", "bank_account_number", "name", "brand_primary_colour"])
         .executeTakeFirstOrThrow(),
     ]);
     const selected = versions.find((x) => x.id === v) ?? versions[0];
@@ -188,6 +190,7 @@ export default async function ProposalPage({
       balance,
       products,
       profit,
+      signer: { name: session.fullName, role: company.name },
     };
   });
   if (!data) notFound();
@@ -214,6 +217,9 @@ export default async function ProposalPage({
   }
 
   const view = await proposalViewWithLayout(content);
+  // The layout's images, for the customise panel.
+  const layoutSigned = await signedUrls(content.templateFiles.map((f) => f.path), 3600);
+  const layoutUrls = Object.fromEntries(content.templateFiles.flatMap((f) => (layoutSigned.get(f.path) ? [[f.id, layoutSigned.get(f.path)!]] : [])));
   const isDraft = proposal.status === "draft";
   const live = ["sent", "viewed"].includes(proposal.status);
   const latest = versions[0]!;
@@ -277,6 +283,16 @@ export default async function ProposalPage({
               labourVat={labourVat}
               products={catalogue}
               vatRates={(company.vat_rates ?? {}) as Partial<Record<string, number>>}
+            />
+          )}
+          {isDraft && (
+            <LayoutCustomiser
+              proposalId={proposal.id}
+              template={content.template}
+              urls={layoutUrls}
+              customised={content.proposal.template_custom}
+              brandColour={company.brand_primary_colour}
+              signer={data.signer}
             />
           )}
           {!isDraft && content.lines.some((l) => l.display === "hide") && (
