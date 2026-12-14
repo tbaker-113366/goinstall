@@ -64,7 +64,8 @@ export function sectionFor(category: ProductCategory): ProposalSection {
 
 export interface BuildInput {
   solar: { panel: CatalogueItem | null; panelCount: number; kWp: number; inverter: CatalogueItem | null; battery: CatalogueItem | null; batteryCount: number } | null;
-  ev: { charger: CatalogueItem | null; routeLengthM: number | null } | null;
+  /** The charger, and the kit picked on the EV design (cable, isolator, post…), each a line. */
+  ev: { charger: CatalogueItem | null; routeLengthM: number | null; kit?: { item: CatalogueItem | null; quantity: number }[] } | null;
   vatRates: VatRates;
   /** Shared-visit discount (positive pence) when solar and EV are installed together. */
   sharedVisitDiscountPence: number | null;
@@ -77,12 +78,12 @@ export interface BuildInput {
 export function buildLinesFromDesigns(input: BuildInput): { lines: DraftLine[]; notes: string[] } {
   const lines: DraftLine[] = [];
   const notes: string[] = [];
-  const add = (item: CatalogueItem | null, quantity: number, description: string) => {
+  const add = (item: CatalogueItem | null, quantity: number, description: string, section?: ProposalSection) => {
     if (!item || quantity <= 0) return;
     const rate = input.vatRates[item.category];
     if (item.sellPence === null) notes.push(`${item.name} has no sell price in the catalogue.`);
     if (rate === undefined) notes.push(`Set the VAT rate for ${item.category.replace("_", " ")} products in Settings › Invoices & quotes.`);
-    lines.push({ section: sectionFor(item.category), productId: item.id, description, quantity, unitPricePence: item.sellPence ?? 0, vatRate: rate ?? 0, origin: "design" });
+    lines.push({ section: section ?? sectionFor(item.category), productId: item.id, description, quantity, unitPricePence: item.sellPence ?? 0, vatRate: rate ?? 0, origin: "design" });
   };
   const s = input.solar;
   if (s) {
@@ -92,6 +93,8 @@ export function buildLinesFromDesigns(input: BuildInput): { lines: DraftLine[]; 
   }
   const e = input.ev;
   if (e) add(e.charger, 1, e.charger ? `${e.charger.name}${e.routeLengthM ? `, ${e.routeLengthM} m cable run` : ""}` : "");
+  // EV kit sits with the charger; labour stays under Installation.
+  for (const k of e?.kit ?? []) add(k.item, k.quantity, k.item?.name ?? "", k.item && k.item.category !== "labour" ? "ev" : undefined);
   if (s?.panelCount && e?.charger && input.sharedVisitDiscountPence) {
     const rate = input.vatRates.discount ?? input.vatRates.labour;
     if (rate === undefined) notes.push("Set the VAT rate for labour (used for discounts) in Settings › Invoices & quotes.");

@@ -49,6 +49,19 @@ describe("lines from designs", () => {
       ["installation", "Single visit for solar and EV", 1, -15000, 0],
     ]);
   });
+  it("adds the EV kit with the charger, labour under Installation", () => {
+    const { lines } = buildLinesFromDesigns({
+      solar: null,
+      ev: { charger, routeLengthM: null, kit: [{ item: item("k", "6 mm² SWA cable (m)", "cable", 450), quantity: 14 }, { item: item("l", "Install labour", "labour", 25000), quantity: 1 }, { item: null, quantity: 2 }] },
+      vatRates: { ev_charger: 20, cable: 20, labour: 20 },
+      sharedVisitDiscountPence: null,
+    });
+    expect(lines.map((l) => [l.section, l.description, l.quantity, l.unitPricePence])).toEqual([
+      ["ev", "7 kW tethered charger", 1, 69000],
+      ["ev", "6 mm² SWA cable (m)", 14, 450],
+      ["installation", "Install labour", 1, 25000],
+    ]);
+  });
   it("reports missing VAT rates and prices instead of assuming them", () => {
     const { notes } = buildLinesFromDesigns({ solar: null, ev: { charger: item("c", "Charger", "ev_charger", null), routeLengthM: null }, vatRates: {}, sharedVisitDiscountPence: null });
     expect(notes).toEqual(["Charger has no sell price in the catalogue.", "Set the VAT rate for ev charger products in Settings › Invoices & quotes."]);

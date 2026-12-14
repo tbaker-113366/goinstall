@@ -1,47 +1,30 @@
 "use client";
 
-import {
-  evaluateEvDesign,
-  formatPence,
-  parseAmps,
-  type CableRow,
-  type DesignSettings,
-} from "@goinstall/core";
-import {
-  Cable,
-  Check,
-  Info,
-  MousePointer2,
-  PlugZap,
-  Undo2,
-  Zap,
-} from "lucide-react";
+import { evaluateEvDesign, formatPence, parseAmps, type CableRow, type DesignSettings } from "@goinstall/core";
+import { Check, ClipboardList, FileText, Info, Trash2 } from "lucide-react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { Select } from "@/components/ui/input";
-import {
-  saveEvDesignAction,
-  type EvDesignPayload,
-} from "@/lib/actions/ev-design";
-import { relocateSiteAction } from "@/lib/actions/site";
+import { createProposalAction } from "@/lib/actions/proposals";
+import { saveEvDesignAction, type EvDesignPayload } from "@/lib/actions/ev-design";
 import { cn, timeAgo } from "@/lib/utils";
-import { AddressSearch } from "./address-search";
 import type { EvInitial } from "./ev-data";
-import { PLAN_EXTENT_M, PlanMap } from "./plan-map";
 import type { CatalogueOption } from "./solar-designer";
 
-type Tool = "select" | "charger" | "supply" | "route";
+export interface KitOption {
+  id: string;
+  name: string;
+  category: string;
+  sellPence: number | null;
+}
 
 export interface EvDesignerProps {
   projectId: string;
   initial: EvInitial;
-  aerial: { url: string; widthM: number } | null;
-  /** The site on Google's map, when the browser key is set. */
-  position: { lat: number; lng: number } | null;
-  mapsBrowserKey: string | null;
-  /** Address search needs the server-side Google key. */
-  canSearch: boolean;
   chargers: CatalogueOption[];
+  /** Everything else in the catalogue, for the kit list. */
+  kitOptions: KitOption[];
   rules: { cables: CableRow[] | null; settings: DesignSettings };
   survey: {
     mainFuse: string | null;
@@ -51,124 +34,67 @@ export interface EvDesignerProps {
     cableRunM: number | null;
     tethered: string | null;
   };
+  /** Survey answers to show beside the design, as question and answer. */
+  answers: { label: string; value: string }[];
+  surveyHref: string | null;
   photos: { url: string; label: string }[];
   solarDesigned: boolean;
+  /** The project's proposal, if one has been made. */
+  proposal: { id: string; status: string } | null;
 }
 
 const EARTHING = ["TN-C-S (PME)", "TN-S", "TT"];
+const CATEGORY_LABELS: Record<string, string> = {
+  cable: "Cable",
+  electrical: "Electrical",
+  mounting: "Mounting",
+  labour: "Labour",
+  other: "Other",
+  panel: "Panels",
+  inverter: "Inverters",
+  battery: "Batteries",
+};
 
-function toLocal(el: SVGGraphicsElement, clientX: number, clientY: number) {
-  const ctm = el.getScreenCTM();
-  if (!ctm) return null;
-  const p = new DOMPoint(clientX, clientY).matrixTransform(ctm.inverse());
-  return { x: Math.round(p.x * 10) / 10, y: Math.round(p.y * 10) / 10 };
-}
-
+/**
+ * The EV design, filled in from the survey with no map: the charger, the
+ * supply and cable checks, and the kit list that goes on the proposal.
+ */
 export function EvDesigner(props: EvDesignerProps) {
   const router = useRouter();
-  const methods = useMemo(
-    () => [...new Set(props.rules.cables?.map((c) => c.method) ?? [])],
-    [props.rules.cables],
-  );
+  const methods = useMemo(() => [...new Set(props.rules.cables?.map((c) => c.method) ?? [])], [props.rules.cables]);
   const init = props.initial;
   const [d, setD] = useState<EvDesignPayload>(() => ({
     ...init,
-    background:
-      init.background === "aerial" &&
-      !props.aerial &&
-      !(props.mapsBrowserKey && props.position)
-        ? "plain"
-        : init.background,
+    // No map: the cable length is always entered (from the survey to start).
+    background: "plain",
+    routeLengthMeasured: false,
     chargerProductId: init.chargerProductId ?? props.chargers[0]?.id ?? null,
     mainFuseA: init.mainFuseA ?? parseAmps(props.survey.mainFuse),
     phases: init.version ? init.phases : props.survey.phases,
-    earthing:
-      init.earthing ??
-      (props.survey.earthing && props.survey.earthing !== "Not sure"
-        ? props.survey.earthing
-        : null),
-    tethered:
-      init.tethered ??
-      (props.survey.tethered ? /tethered/i.test(props.survey.tethered) : null),
+    earthing: init.earthing ?? (props.survey.earthing && props.survey.earthing !== "Not sure" ? props.survey.earthing : null),
+    tethered: init.tethered ?? (props.survey.tethered ? /tethered/i.test(props.survey.tethered) : null),
     routeLengthM: init.routeLengthM ?? props.survey.cableRunM,
-    chargerLabel: init.version
-      ? init.chargerLabel
-      : props.survey.chargerLocation
-        ? `Charger · ${props.survey.chargerLocation}`
-        : "Charger",
+    routeMethods: init.routeMethods.length ? init.routeMethods.slice(0, 1) : [],
+    chargerLabel: init.version ? init.chargerLabel : props.survey.chargerLocation ? `Charger · ${props.survey.chargerLocation}` : "Charger",
+    kit: init.kit ?? [],
   }));
-  const [tool, setTool] = useState<Tool>("select");
-  const [photoIndex, setPhotoIndex] = useState(0);
-  const [save, setSave] = useState<{
-    state: "idle" | "saving" | "saved" | "error";
-    at: string | null;
-    version: number | null;
-    error?: string;
-  }>({
+  const [photoIndex, setPhotoIndex] = useState<number | null>(null);
+  const [save, setSave] = useState<{ state: "idle" | "saving" | "saved" | "error"; at: string | null; version: number | null; error?: string }>({
     state: init.version ? "saved" : "idle",
     at: init.savedAt,
     version: init.version,
   });
-  const svgRef = useRef<SVGSVGElement>(null);
   const first = useRef(true);
-  const set = <K extends keyof EvDesignPayload>(k: K, v: EvDesignPayload[K]) =>
-    setD((x) => ({ ...x, [k]: v }));
-
-  // Cable length: measured from the drawn route, or entered by hand (always by hand on a survey photo, which isn't to scale).
-  const [lengthByHand, setLengthByHand] = useState(
-    init.version ? !init.routeLengthMeasured : false,
-  );
-  const measured = d.background !== "photo" && !lengthByHand;
-  const [position, setPosition] = useState(props.position);
-  const [aerial, setAerial] = useState(props.aerial);
-  const [mapError, setMapError] = useState<string | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [message, setMessage] = useState<string | null>(null);
-  const onMapFail = useCallback((m: string) => setMapError(m), []);
-  const useMap = Boolean(
-    props.mapsBrowserKey && position && !mapError && d.background === "aerial",
-  );
-
-  async function runSearch(
-    query: string,
-    place?: { placeId: string; sessionToken: string },
-  ) {
-    if (searching) return;
-    setSearching(true);
-    const r = await relocateSiteAction(props.projectId, query, place, {
-      roof: false,
-    });
-    setSearching(false);
-    if (r.error || !r.position) return setMessage(r.error ?? "Nothing found.");
-    setPosition(r.position);
-    setAerial({
-      url: `/api/maps/aerial/${props.projectId}?at=${r.position.lat.toFixed(6)},${r.position.lng.toFixed(6)}`,
-      widthM: r.aerialWidthM!,
-    });
-    if (d.background !== "aerial") set("background", "aerial");
-    setMessage(`Moved to ${query}. Place the supply and charger on the map.`);
-  }
-  useEffect(() => {
-    if (!message) return;
-    const t = setTimeout(() => setMessage(null), 4000);
-    return () => clearTimeout(t);
-  }, [message]);
-  const charger =
-    props.chargers.find((c) => c.id === d.chargerProductId) ?? null;
+  const set = <K extends keyof EvDesignPayload>(k: K, v: EvDesignPayload[K]) => setD((x) => ({ ...x, [k]: v }));
+  const charger = props.chargers.find((c) => c.id === d.chargerProductId) ?? null;
   const result = useMemo(
     () =>
       evaluateEvDesign({
-        route: d.route,
+        route: [],
         routeMethods: d.routeMethods,
         routeLengthM: d.routeLengthM,
-        routeLengthMeasured: measured,
-        charger: charger
-          ? (charger.specs as {
-              rated_a?: number;
-              rated_kw?: number;
-              phases?: number;
-            })
-          : null,
+        routeLengthMeasured: false,
+        charger: charger ? (charger.specs as { rated_a?: number; rated_kw?: number; phases?: number }) : null,
         mainFuseA: d.mainFuseA,
         existingDemandA: d.existingDemandA,
         rules: {
@@ -177,9 +103,15 @@ export function EvDesigner(props: EvDesignerProps) {
           chargerDiversity: props.rules.settings.evChargerDiversity ?? null,
         },
       }),
-    [d, measured, charger, props.rules],
+    [d, charger, props.rules],
   );
 
+  const saveNow = async (payload: EvDesignPayload) => {
+    const r = await saveEvDesignAction(props.projectId, { ...payload, background: "plain", routeLengthMeasured: false });
+    if (r.error) setSave((s) => ({ ...s, state: "error", error: r.error }));
+    else setSave({ state: "saved", at: r.savedAt ?? null, version: r.version ?? null });
+    return r;
+  };
   useEffect(() => {
     if (first.current) {
       first.current = false;
@@ -187,453 +119,210 @@ export function EvDesigner(props: EvDesignerProps) {
     }
     setSave((s) => ({ ...s, state: "saving" }));
     const t = setTimeout(async () => {
-      const r = await saveEvDesignAction(props.projectId, {
-        ...d,
-        routeLengthMeasured: measured,
-      });
-      if (r.error) setSave((s) => ({ ...s, state: "error", error: r.error }));
-      else {
-        setSave({
-          state: "saved",
-          at: r.savedAt ?? null,
-          version: r.version ?? null,
-        });
-        router.refresh();
-      }
+      const r = await saveNow(d);
+      if (!r.error) router.refresh();
     }, 1200);
     return () => clearTimeout(t);
-  }, [d, measured, props.projectId, router]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [d]);
 
-  function onPlan(e: React.PointerEvent<SVGRectElement | SVGImageElement>) {
-    if (!svgRef.current || tool === "select") return;
-    const p = toLocal(svgRef.current, e.clientX, e.clientY);
-    if (!p) return;
-    if (tool === "charger") {
-      setD((x) => ({
-        ...x,
-        chargerPoint: p,
-        route: x.route.length ? [...x.route.slice(0, -1), p] : x.route,
-      }));
-      setTool(d.supplyPoint ? "route" : "supply");
-    } else if (tool === "supply") {
-      setD((x) => ({
-        ...x,
-        supplyPoint: p,
-        route: x.route.length ? [p, ...x.route.slice(1)] : x.route,
-      }));
-      setTool(d.chargerPoint ? "route" : "charger");
-    } else if (tool === "route") {
-      setD((x) => {
-        const start = x.route.length
-          ? x.route
-          : x.supplyPoint
-            ? [x.supplyPoint]
-            : [];
-        const route = [...start, p];
-        const routeMethods = route
-          .slice(1)
-          .map(
-            (_, i) =>
-              x.routeMethods[i] ??
-              x.routeMethods[x.routeMethods.length - 1] ??
-              methods[0] ??
-              "",
-          );
-        return { ...x, route, routeMethods };
-      });
-    }
-  }
-
-  function finishRoute() {
-    if (!d.chargerPoint) return setTool("charger");
-    setD((x) => {
-      const start = x.route.length
-        ? x.route
-        : x.supplyPoint
-          ? [x.supplyPoint]
-          : [];
-      const last = start[start.length - 1];
-      const route =
-        last && last.x === x.chargerPoint!.x && last.y === x.chargerPoint!.y
-          ? start
-          : [...start, x.chargerPoint!];
-      return {
-        ...x,
-        route,
-        routeMethods: route
-          .slice(1)
-          .map(
-            (_, i) =>
-              x.routeMethods[i] ??
-              x.routeMethods[x.routeMethods.length - 1] ??
-              methods[0] ??
-              "",
-          ),
-      };
+  // Create the proposal from what's on screen: save first so nothing typed is lost.
+  const [building, startBuild] = useTransition();
+  const [buildError, setBuildError] = useState<string | null>(null);
+  const createProposal = () =>
+    startBuild(async () => {
+      setBuildError(null);
+      const saved = await saveNow(d);
+      if (saved.error) return setBuildError(saved.error);
+      const r = await createProposalAction(props.projectId);
+      if (r.error) return setBuildError(r.error);
+      router.push(`/projects/${props.projectId}/proposal?v=${r.proposalId}`);
     });
-    setTool("select");
-  }
 
-  // On the live map the markers are drawn for a 30 m view; zoom the map for detail.
-  const size = useMap
-    ? 30
-    : aerial && d.background === "aerial"
-      ? aerial.widthM
-      : d.background === "photo"
-        ? 100
-        : 30;
-  const viewBox =
-    d.background === "photo"
-      ? "0 0 100 75"
-      : `${-size / 2} ${-size / 2} ${size} ${size}`;
-  const k = size / 100; // marker scale
-  const photo = props.photos[photoIndex] ?? null;
-  const vdOk =
-    result.voltDropPct !== null &&
-    result.voltDropLimitPct !== null &&
-    result.voltDropPct <= result.voltDropLimitPct;
+  const kitById = new Map(props.kitOptions.map((k) => [k.id, k]));
+  const kitTotal = d.kit.reduce((n, k) => n + (kitById.get(k.productId)?.sellPence ?? 0) * k.quantity, 0);
+  const kitGroups = Object.entries(
+    props.kitOptions.reduce<Record<string, KitOption[]>>((g, k) => ((g[k.category] ??= []).push(k), g), {}),
+  ).sort(([a], [b]) => (CATEGORY_LABELS[a] ?? a).localeCompare(CATEGORY_LABELS[b] ?? b));
+  const [adding, setAdding] = useState("");
+  const addKit = (id: string) => {
+    if (!id) return;
+    setD((x) => {
+      const has = x.kit.find((k) => k.productId === id);
+      const quantity = kitById.get(id)?.category === "cable" && x.routeLengthM ? Math.ceil(x.routeLengthM) : 1;
+      return { ...x, kit: has ? x.kit.map((k) => (k.productId === id ? { ...k, quantity: k.quantity + 1 } : k)) : [...x.kit, { productId: id, quantity }] };
+    });
+    setAdding("");
+  };
+  const setKitQty = (id: string, quantity: number) => setD((x) => ({ ...x, kit: x.kit.map((k) => (k.productId === id ? { ...k, quantity } : k)) }));
+  const removeKit = (id: string) => setD((x) => ({ ...x, kit: x.kit.filter((k) => k.productId !== id) }));
+
+  const photo = photoIndex === null ? null : (props.photos[photoIndex] ?? null);
+  const vdOk = result.voltDropPct !== null && result.voltDropLimitPct !== null && result.voltDropPct <= result.voltDropLimitPct;
   const savedLabel =
-    save.state === "saving"
-      ? "Saving…"
-      : save.state === "error"
-        ? `Not saved: ${save.error}`
-        : save.at
-          ? `Saved ${timeAgo(save.at)}`
-          : "Not saved yet";
-
-  const shapes = (
-    <>
-      {d.route.length > 1 && (
-        <polyline
-          points={d.route.map((p) => `${p.x},${p.y}`).join(" ")}
-          fill="none"
-          stroke="#DC6803"
-          strokeWidth={0.5 * k}
-          strokeLinejoin="round"
-          strokeDasharray={`${1.2 * k} ${0.6 * k}`}
-          pointerEvents="none"
-        />
-      )}
-      {d.route.slice(1, -1).map((p, i) => (
-        <circle
-          key={i}
-          cx={p.x}
-          cy={p.y}
-          r={0.5 * k}
-          fill="#DC6803"
-          pointerEvents="none"
-        />
-      ))}
-      {d.supplyPoint && (
-        <g
-          transform={`translate(${d.supplyPoint.x} ${d.supplyPoint.y})`}
-          pointerEvents="none"
-        >
-          <rect
-            x={-2.2 * k}
-            y={-2.2 * k}
-            width={4.4 * k}
-            height={4.4 * k}
-            rx={0.8 * k}
-            fill="#fff"
-            stroke="#101828"
-            strokeWidth={0.35 * k}
-          />
-          {[-1, -0.35, 0.35, 1].map((x) => (
-            <line
-              key={x}
-              x1={x * k}
-              y1={-1.1 * k}
-              x2={x * k}
-              y2={1.1 * k}
-              stroke="#101828"
-              strokeWidth={0.3 * k}
-            />
-          ))}
-        </g>
-      )}
-      {d.chargerPoint && (
-        <g
-          transform={`translate(${d.chargerPoint.x} ${d.chargerPoint.y})`}
-          pointerEvents="none"
-        >
-          <circle
-            r={2.6 * k}
-            fill="#0B7A62"
-            stroke="#fff"
-            strokeWidth={0.4 * k}
-          />
-          <path
-            d={`M${0.3 * k} ${-1.6 * k} L${-1 * k} ${0.3 * k} H${0} L${-0.3 * k} ${1.6 * k} L${1 * k} ${-0.3 * k} H${0} Z`}
-            fill="#fff"
-          />
-        </g>
-      )}
-    </>
-  );
-
-  const tools = [
-    { key: "select", label: "Select", icon: MousePointer2 },
-    { key: "charger", label: "Charger", icon: PlugZap },
-    { key: "supply", label: "Supply", icon: Zap },
-    { key: "route", label: "Cable route", icon: Cable },
-  ] as const;
+    save.state === "saving" ? "Saving…" : save.state === "error" ? `Not saved: ${save.error}` : save.at ? `Saved ${timeAgo(save.at)}` : "Not saved yet";
 
   return (
     <div className="grid items-start gap-6 xl:grid-cols-[1fr_380px]">
-      <section
-        aria-label="Site plan"
-        className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
-      >
-        {props.canSearch && (
-          <AddressSearch searching={searching} onSearch={runSearch} />
-        )}
-        <div
-          className="flex flex-wrap items-center gap-1.5 border-b px-4 py-3"
-          role="toolbar"
-          aria-label="EV design tools"
-        >
-          {tools.map((t) => (
-            <button
-              key={t.key}
-              type="button"
-              aria-pressed={tool === t.key}
-              onClick={() => setTool(t.key)}
-              className={cn(
-                "inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted",
-                tool === t.key &&
-                  "bg-accent-tint text-accent-strong hover:bg-accent-tint",
-              )}
-            >
-              <t.icon className="size-[18px]" strokeWidth={1.75} aria-hidden />{" "}
-              {t.label}
-            </button>
-          ))}
-          {tool === "route" && (
-            <>
-              <button
-                type="button"
-                onClick={finishRoute}
-                className="inline-flex h-10 items-center gap-2 rounded-md bg-primary px-3 text-sm font-semibold text-white"
-              >
-                Finish at charger
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  setD((x) => ({
-                    ...x,
-                    route: x.route.slice(0, -1),
-                    routeMethods: x.routeMethods.slice(
-                      0,
-                      Math.max(0, x.route.length - 2),
-                    ),
-                  }))
-                }
-                className="inline-flex h-10 items-center gap-1.5 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted"
-              >
-                <Undo2 className="size-4" aria-hidden /> Undo point
-              </button>
-            </>
-          )}
-          <label className="ml-auto inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
-            View
-            <Select
-              value={d.background}
-              onChange={(e) =>
-                set(
-                  "background",
-                  e.target.value as EvDesignPayload["background"],
-                )
-              }
-              className="h-10 w-auto"
-            >
-              {(aerial || (props.mapsBrowserKey && position)) && (
-                <option value="aerial">
-                  {props.mapsBrowserKey && position ? "Map" : "Aerial"}
-                </option>
-              )}
-              <option value="plain">Plan</option>
-              {props.photos.length > 0 && (
-                <option value="photo">Survey photo</option>
-              )}
-            </Select>
-          </label>
-          {d.background === "photo" && props.photos.length > 1 && (
-            <Select
-              aria-label="Which photo"
-              value={photoIndex}
-              onChange={(e) => setPhotoIndex(Number(e.target.value))}
-              className="h-10 w-auto"
-            >
-              {props.photos.map((p, i) => (
-                <option key={i} value={i}>
-                  {p.label}
-                </option>
-              ))}
-            </Select>
-          )}
-        </div>
-        <div className="relative bg-[#dce5d2]">
-          <div className="absolute top-4 left-4 z-10 flex max-w-[70%] flex-col gap-2">
-            <label className="flex items-center gap-2 rounded-md border bg-card px-3 py-1.5 text-sm font-semibold text-ink-2">
-              <span
-                className="size-3 rounded-[3px] border-2 border-foreground"
-                aria-hidden
-              />
-              <span className="sr-only">Supply label</span>
-              <input
-                value={d.supplyLabel}
-                onChange={(e) => set("supplyLabel", e.target.value)}
-                className="min-w-0 flex-1 bg-transparent outline-none"
-              />
-            </label>
-            <label className="flex items-center gap-2 rounded-md border-2 border-primary bg-card px-3 py-1.5 text-sm font-semibold text-accent-strong">
-              <span className="size-2.5 rounded-full bg-primary" aria-hidden />
-              <span className="sr-only">Charger label</span>
-              <input
-                value={d.chargerLabel}
-                onChange={(e) => set("chargerLabel", e.target.value)}
-                className="min-w-0 flex-1 bg-transparent outline-none"
-              />
-            </label>
-            {result.lengthM !== null && (
-              <span className="rounded-md border border-warning-border bg-warning-tint px-3 py-1.5 text-sm font-semibold text-warning-text">
-                Cable route · {result.lengthM} m
-                {d.routeMethods[0]
-                  ? `, ${[...new Set(d.routeMethods)].join(" / ")}`
-                  : ""}
-              </span>
+      <div className="flex min-w-0 flex-col gap-5">
+        <section aria-labelledby="ev-survey" className="flex flex-col gap-4 rounded-lg border bg-card p-5">
+          <div className="flex items-center justify-between gap-3">
+            <h2 id="ev-survey" className="flex items-center gap-2 text-[17px] font-bold">
+              <ClipboardList className="size-5 text-ink-3" aria-hidden /> From the survey
+            </h2>
+            {props.surveyHref && (
+              <Link href={props.surveyHref} className="text-sm font-semibold text-primary hover:underline">
+                Open survey
+              </Link>
             )}
           </div>
-          {useMap ? (
-            <PlanMap
-              apiKey={props.mapsBrowserKey!}
-              centre={position!}
-              capture={tool !== "select"}
-              svgRef={svgRef}
-              label="Site plan with supply, charger and cable route"
-              onFail={onMapFail}
-              className="relative aspect-square max-h-[720px] w-full"
-            >
-              {/* Placing tools take the pointer over the map; Select leaves it free to pan and zoom. */}
-              {tool !== "select" && (
-                <rect
-                  x={-PLAN_EXTENT_M}
-                  y={-PLAN_EXTENT_M}
-                  width={PLAN_EXTENT_M * 2}
-                  height={PLAN_EXTENT_M * 2}
-                  fill="transparent"
-                  pointerEvents="all"
-                  onPointerDown={onPlan}
-                  aria-hidden
-                />
-              )}
-              {shapes}
-            </PlanMap>
+          {props.answers.length ? (
+            <dl className="grid gap-x-6 gap-y-2.5 sm:grid-cols-2">
+              {props.answers.map((a) => (
+                <div key={a.label} className="flex flex-col">
+                  <dt className="text-[13px] text-ink-3">{a.label}</dt>
+                  <dd className="text-sm font-semibold">{a.value}</dd>
+                </div>
+              ))}
+            </dl>
           ) : (
-            <svg
-              ref={svgRef}
-              viewBox={viewBox}
-              className={cn(
-                "block w-full touch-none select-none",
-                d.background === "photo"
-                  ? "aspect-[4/3]"
-                  : "aspect-square max-h-[720px]",
-                tool !== "select" && "cursor-crosshair",
+            <p className="text-sm text-ink-3">No survey answers yet. Fill in the design by hand, or send the customer the EV survey.</p>
+          )}
+          {props.photos.length > 0 && (
+            <div>
+              <p className="mb-2 text-[13px] font-semibold text-ink-2">Photos</p>
+              <ul className="flex flex-wrap gap-2">
+                {props.photos.map((p, i) => (
+                  <li key={p.url}>
+                    <button
+                      type="button"
+                      onClick={() => setPhotoIndex(i === photoIndex ? null : i)}
+                      aria-pressed={i === photoIndex}
+                      aria-label={`Photo: ${p.label}`}
+                      className={cn("block overflow-hidden rounded-md border-2 border-transparent", i === photoIndex && "border-primary")}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img src={p.url} alt="" className="size-20 object-cover" />
+                    </button>
+                  </li>
+                ))}
+              </ul>
+              {photo && (
+                <figure className="mt-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={photo.url} alt={photo.label} className="max-h-[420px] w-full rounded-md bg-muted object-contain" />
+                  <figcaption className="mt-1 text-[13px] capitalize text-ink-3">{photo.label}</figcaption>
+                </figure>
               )}
-              role="img"
-              aria-label="Site plan with supply, charger and cable route"
-            >
-              <rect
-                x={-500}
-                y={-500}
-                width={1000}
-                height={1000}
-                fill="#dce5d2"
-                onPointerDown={onPlan}
-              />
-              {d.background === "aerial" && aerial && (
-                <image
-                  href={aerial.url}
-                  x={-size / 2}
-                  y={-size / 2}
-                  width={size}
-                  height={size}
-                  onPointerDown={onPlan}
-                />
-              )}
-              {d.background === "photo" && photo && (
-                <image
-                  href={photo.url}
-                  x={0}
-                  y={0}
-                  width={100}
-                  height={75}
-                  preserveAspectRatio="xMidYMid slice"
-                  onPointerDown={onPlan}
-                />
-              )}
-              {d.background === "plain" && (
-                <g opacity={0.35} pointerEvents="none">
-                  {Array.from({ length: 31 }, (_, i) => i - 15).map((i) => (
-                    <g key={i}>
-                      <line
-                        x1={i}
-                        y1={-15}
-                        x2={i}
-                        y2={15}
-                        stroke="#98a2b3"
-                        strokeWidth={0.02}
+            </div>
+          )}
+        </section>
+
+        <section aria-labelledby="ev-kit" className="flex flex-col gap-3 rounded-lg border bg-card p-5">
+          <div className="flex items-baseline justify-between gap-3">
+            <h2 id="ev-kit" className="text-[17px] font-bold">
+              Kit
+            </h2>
+            {d.kit.length > 0 && <span className="text-sm text-ink-3">{formatPence(kitTotal)} before VAT</span>}
+          </div>
+          <p className="text-[13px] text-ink-3">Cable, isolator, post, labour and anything else for this install. Each item is a line on the proposal beside the charger.</p>
+          {d.kit.length > 0 && (
+            <ul className="flex flex-col divide-y rounded-md border" aria-label="Kit list">
+              {d.kit.map((k) => {
+                const p = kitById.get(k.productId);
+                return (
+                  <li key={k.productId} className="flex flex-wrap items-center gap-3 px-3 py-2.5">
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold">{p?.name ?? "No longer in the catalogue"}</span>
+                      <span className="text-[13px] text-ink-3">
+                        {[p ? (CATEGORY_LABELS[p.category] ?? p.category) : null, p?.sellPence != null ? `${formatPence(p.sellPence)} each` : "No sell price"].filter(Boolean).join(" · ")}
+                      </span>
+                    </span>
+                    <label className="flex items-center gap-2 text-[13px] font-semibold text-ink-2">
+                      Qty
+                      <input
+                        type="number"
+                        min={0.1}
+                        step="any"
+                        value={k.quantity}
+                        aria-label={`Quantity of ${p?.name ?? "item"}`}
+                        onChange={(e) => {
+                          const v = Number(e.target.value);
+                          if (Number.isFinite(v) && v > 0) setKitQty(k.productId, v);
+                        }}
+                        className="h-9 w-20 rounded-md border border-input px-2 text-sm font-normal"
                       />
-                      <line
-                        x1={-15}
-                        y1={i}
-                        x2={15}
-                        y2={i}
-                        stroke="#98a2b3"
-                        strokeWidth={0.02}
-                      />
-                    </g>
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => removeKit(k.productId)}
+                      aria-label={`Remove ${p?.name ?? "item"}`}
+                      className="inline-flex size-9 items-center justify-center rounded-md text-ink-3 hover:bg-muted hover:text-red-700"
+                    >
+                      <Trash2 className="size-4" aria-hidden />
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+          {props.kitOptions.length ? (
+            <label className="flex flex-col gap-1 text-[13px] font-semibold text-ink-2">
+              Add an item
+              <span className="flex gap-2">
+                <Select value={adding} onChange={(e) => addKit(e.target.value)} className="h-10 flex-1">
+                  <option value="">Choose from the catalogue…</option>
+                  {kitGroups.map(([cat, items]) => (
+                    <optgroup key={cat} label={CATEGORY_LABELS[cat] ?? cat}>
+                      {items.map((k) => (
+                        <option key={k.id} value={k.id}>
+                          {k.name}
+                          {k.sellPence != null ? ` · ${formatPence(k.sellPence)}` : ""}
+                        </option>
+                      ))}
+                    </optgroup>
                   ))}
-                </g>
-              )}
-              {shapes}
-            </svg>
+                </Select>
+              </span>
+            </label>
+          ) : (
+            <p className="rounded-md border border-dashed border-input px-3 py-2 text-[13px] text-muted-foreground">Add cable, isolators and labour in Settings › Products to pick them here.</p>
           )}
-          {tool !== "select" && (
-            <p
-              role="status"
-              className="absolute bottom-4 left-1/2 -translate-x-1/2 rounded-lg bg-foreground px-4 py-2 text-sm font-semibold text-white"
+        </section>
+
+        <section aria-labelledby="ev-proposal" className="flex flex-wrap items-center justify-between gap-4 rounded-lg border bg-card p-5">
+          <div>
+            <h2 id="ev-proposal" className="flex items-center gap-2 text-[17px] font-bold">
+              <FileText className="size-5 text-ink-3" aria-hidden /> Proposal
+            </h2>
+            <p className="text-[13px] text-ink-3">
+              {props.proposal
+                ? "Rebuild the draft from this design, or open it to edit and send."
+                : "The charger and kit become the quote. You can edit the lines before sending."}
+            </p>
+            {buildError && (
+              <p role="alert" className="mt-1 text-[13px] font-semibold text-red-700">
+                {buildError}
+              </p>
+            )}
+          </div>
+          <div className="flex gap-2">
+            {props.proposal && (
+              <Link href={`/projects/${props.projectId}/proposal`} className="inline-flex h-10 items-center rounded-md border px-4 text-sm font-semibold hover:bg-muted">
+                Open proposal
+              </Link>
+            )}
+            <button
+              type="button"
+              onClick={createProposal}
+              disabled={building || !d.chargerProductId}
+              className="inline-flex h-10 items-center rounded-md bg-primary px-4 text-sm font-semibold text-white disabled:opacity-60"
             >
-              {tool === "charger"
-                ? "Click where the charger goes"
-                : tool === "supply"
-                  ? "Click the consumer unit or supply point"
-                  : "Click along the cable route, then Finish at charger"}
-            </p>
-          )}
-          {d.background === "photo" && (
-            <p className="absolute right-4 bottom-4 rounded-md bg-card px-3 py-1.5 text-xs font-semibold text-ink-3">
-              Photos aren&apos;t to scale: enter the cable length
-            </p>
-          )}
-          {mapError && d.background === "aerial" && (
-            <p className="absolute right-4 bottom-4 max-w-xs rounded-md bg-card px-3 py-1.5 text-xs font-semibold text-warning-text">
-              Google&apos;s map didn&apos;t load ({mapError}); showing the still
-              image.
-            </p>
-          )}
-          {message && (
-            <p
-              role="status"
-              className="absolute bottom-16 left-1/2 z-10 max-w-md -translate-x-1/2 rounded-lg bg-card px-4 py-2 text-center text-sm font-medium shadow-[0_4px_12px_rgba(16,24,40,0.12)]"
-            >
-              {message}
-            </p>
-          )}
-        </div>
-      </section>
+              {building ? "Building…" : props.proposal && props.proposal.status === "draft" ? "Update proposal" : "Create proposal"}
+            </button>
+          </div>
+        </section>
+      </div>
 
       <div className="flex flex-col gap-5">
         <p
@@ -822,49 +511,12 @@ export function EvDesigner(props: EvDesignerProps) {
           <h2 id="ev-cable" className="text-[17px] font-bold">
             Cable
           </h2>
-          {d.background !== "photo" && (
-            <Segmented
-              label="Cable length"
-              value={lengthByHand ? "hand" : "drawn"}
-              options={[
-                ["drawn", "From the drawing"],
-                ["hand", "Enter by hand"],
-              ]}
-              onChange={(v) => {
-                const hand = v === "hand";
-                setLengthByHand(hand);
-                // Start the typed length from what's drawn, so it's a tweak rather than a blank.
-                setD((x) => ({
-                  ...x,
-                  routeLengthM:
-                    hand && x.routeLengthM === null && result.lengthM !== null
-                      ? result.lengthM
-                      : x.routeLengthM,
-                }));
-              }}
-            />
-          )}
-          {measured ? (
-            <Row
-              label="Route"
-              value={
-                result.lengthM !== null
-                  ? `${result.lengthM} m · measured from the drawing`
-                  : "Draw the route"
-              }
-            />
-          ) : (
-            <NumberField
-              label="Cable needed (m)"
-              value={d.routeLengthM}
-              onChange={(v) => set("routeLengthM", v)}
-              hint={
-                d.route.length > 1
-                  ? "Used for sizing and the kit list; the drawn route is kept on the plan."
-                  : "Include the route, any rises and drops, and the ends."
-              }
-            />
-          )}
+          <NumberField
+            label="Cable needed (m)"
+            value={d.routeLengthM}
+            onChange={(v) => set("routeLengthM", v)}
+            hint={props.survey.cableRunM !== null && d.routeLengthM === props.survey.cableRunM ? "From the survey. Include any rises, drops and the ends." : "Include the route, any rises and drops, and the ends."}
+          />
           {(d.routeMethods.length
             ? d.routeMethods
             : [d.routeMethods[0] ?? ""]

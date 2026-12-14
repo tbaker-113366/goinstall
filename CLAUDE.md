@@ -51,6 +51,12 @@ design rules: never invent rule values).
   days or working weeks, and installs are booked the same way (hours are timed
   from a start time). Any number of engineers can be put on a booking (role
   `engineer`), alongside the team and the electrician sign-off.
+- EV design (December 2026): no map. The EV Design tab is filled in from the
+  survey (answers and photos beside it): charger, supply and cable checks
+  with the cable length typed in (the survey's run to start), and a Kit list
+  of catalogue items with quantities (`ev_designs.kit`). Kit items go on the
+  proposal in the EV section (labour under Installation); "Create proposal"
+  saves and builds it from the design.
 - Scaffold up/down bookings are for solar projects only.
 - Terms and conditions: text and/or a PDF in Settings › Terms & conditions,
   attached to every proposal (and its email) and accepted on signing.

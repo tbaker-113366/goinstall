@@ -27,6 +27,7 @@ const evSchema = z.object({
   earthing: z.string().max(60).nullable(),
   protection: z.string().max(200).nullable(),
   solarDivert: z.boolean(),
+  kit: z.array(z.object({ productId: z.uuid(), quantity: z.number().positive().max(10_000) })).max(40).default([]),
 });
 export type EvDesignPayload = z.infer<typeof evSchema>;
 
@@ -45,6 +46,11 @@ export async function saveEvDesignAction(projectId: string, payload: EvDesignPay
       tx.selectFrom("ev_designs").select("version").where("project_id", "=", projectId).orderBy("version", "desc").limit(1).executeTakeFirst(),
     ]);
     if (d.chargerProductId && !charger) return { error: "That charger isn't in the catalogue." };
+    const kitIds = [...new Set(d.kit.map((k) => k.productId))];
+    if (kitIds.length) {
+      const found = await tx.selectFrom("products").select("id").where("id", "in", kitIds).execute();
+      if (found.length !== kitIds.length) return { error: "A kit item isn't in the catalogue any more." };
+    }
     const r = evaluateEvDesign({
       route: d.route,
       routeMethods: d.routeMethods,
@@ -84,6 +90,7 @@ export async function saveEvDesignAction(projectId: string, payload: EvDesignPay
         earthing: d.earthing,
         protection: d.protection,
         solar_divert: d.solarDivert,
+        kit: JSON.stringify(d.kit),
         // Every EV charger install is notified to the DNO (spec: paperwork).
         dno_notification: true,
         calc_notes: JSON.stringify(r.notes),

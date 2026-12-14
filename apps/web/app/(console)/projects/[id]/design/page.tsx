@@ -95,6 +95,15 @@ export default async function DesignPage({
         ? await roofData(tx, id, position)
         : null;
     const ev = view === "ev" ? await loadEvDesign(tx, id) : null;
+    // The EV design is built from the survey: its photos, the kit catalogue and the proposal it feeds.
+    const [kitCatalogue, evPhotos, latestProposal] =
+      view === "ev"
+        ? await Promise.all([
+            listCatalogue(tx, { categories: ["cable", "electrical", "mounting", "labour", "other"] }),
+            surveyPhotos(tx, id, undefined, "ev"),
+            tx.selectFrom("proposals").select(["id", "status"]).where("project_id", "=", id).orderBy("version", "desc").limit(1).executeTakeFirst(),
+          ])
+        : [[], [], undefined];
     const evSaved = Boolean(
       await tx
         .selectFrom("ev_designs")
@@ -130,6 +139,9 @@ export default async function DesignPage({
       hasEv,
       ev,
       evSaved,
+      kitCatalogue,
+      evPhotos,
+      latestProposal: latestProposal ?? null,
     };
   });
   if (!data) notFound();
@@ -157,6 +169,8 @@ export default async function DesignPage({
         ]
       : [],
   );
+  const evUrls = data.evPhotos.length ? await signedUrls(data.evPhotos.slice(0, 18).map((p) => p.path)) : new Map<string, string>();
+  const evPhotoList = data.evPhotos.slice(0, 18).flatMap((p) => (evUrls.get(p.path) ? [{ url: evUrls.get(p.path)!, label: p.category?.replaceAll("_", " ") ?? "Photo" }] : []));
   const aerial =
     position && process.env.GOOGLE_MAPS_API_KEY
       ? {
@@ -306,13 +320,21 @@ export default async function DesignPage({
         <EvDesigner
           projectId={id}
           initial={data.ev!}
-          aerial={aerial}
-          position={position}
-          mapsBrowserKey={
-            process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || null
-          }
-          canSearch={Boolean(googleMaps())}
           chargers={byCat("ev_charger")}
+          kitOptions={data.kitCatalogue.map((p) => ({ id: p.id, name: p.name, category: p.category, sellPence: p.sellPence }))}
+          answers={[
+            ["Charger location", answers.charger_location],
+            ["Cable run from the fuse box", answers.cable_run_m ? `${answers.cable_run_m} m` : null],
+            ["Electricity supply", answers.supply_phase],
+            ["Main fuse", answers.main_fuse],
+            ["Consumer unit", answers.consumer_unit],
+            ["Earthing", answers.earthing],
+            ["Charger cable", answers.tethered],
+            ["Off-street parking", answers.off_street_parking],
+            ["Car", answers.vehicle],
+          ].flatMap(([label, value]) => (value ? [{ label: label!, value }] : []))}
+          surveyHref={`/projects/${id}/survey?kind=ev`}
+          proposal={data.latestProposal}
           rules={{ cables: rules.cables, settings: rules.settings }}
           survey={{
             mainFuse: answers.main_fuse ?? null,
@@ -322,7 +344,7 @@ export default async function DesignPage({
             cableRunM: answers.cable_run_m ? Number(answers.cable_run_m) : null,
             tethered: answers.tethered ?? null,
           }}
-          photos={photos}
+          photos={evPhotoList}
           solarDesigned={Boolean(design?.annual_kwh_mcs)}
         />
       )}

@@ -27,6 +27,7 @@ export async function loadEvDesign(tx: Tx, projectId: string): Promise<EvInitial
       earthing: null,
       protection: null,
       solarDivert: false,
+      kit: [],
       version: null,
       savedAt: null,
       computed: { cableSizeMm2: null, voltDropPct: null, maxDemandA: null, loadManagement: null },
@@ -51,6 +52,7 @@ export async function loadEvDesign(tx: Tx, projectId: string): Promise<EvInitial
     earthing: d.earthing,
     protection: d.protection,
     solarDivert: d.solar_divert,
+    kit: (d.kit ?? []) as { productId: string; quantity: number }[],
     version: d.version,
     savedAt: d.created_at.toISOString(),
     computed: {

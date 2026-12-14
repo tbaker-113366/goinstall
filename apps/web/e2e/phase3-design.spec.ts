@@ -65,15 +65,12 @@ test("design rules upload, solar auto-fill and MCS figure, EV cable sizing", asy
   await page.reload();
   await expect(page.getByText("5,340 kWh", { exact: true })).toBeVisible();
 
-  // EV: supply, charger and a route; cable sized from the uploaded table.
+  // EV: no map; the cable length is entered and sized from the uploaded table.
   await page.getByRole("link", { name: "EV charger" }).click();
   await page.waitForURL(/view=ev/);
-  await page.getByRole("button", { name: "Supply" }).click();
-  const site = (await page.getByRole("img", { name: /Site plan/ }).boundingBox())!;
-  await page.mouse.click(site.x + site.width * 0.3, site.y + site.height * 0.4);
-  await page.mouse.click(site.x + site.width * 0.6, site.y + site.height * 0.6);
-  await page.mouse.click(site.x + site.width * 0.3, site.y + site.height * 0.6);
-  await page.getByRole("button", { name: "Finish at charger" }).click();
+  await expect(page.getByRole("img", { name: /Site plan/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "From the survey" })).toBeVisible();
+  await page.getByLabel("Cable needed (m)").fill("15");
   for (const select of await page.getByRole("combobox", { name: /installed/i }).all()) await select.selectOption("test clipped");
   await page.getByLabel("Main fuse (A)").fill("100");
   await page.getByLabel("Existing max demand (A)").fill("46");

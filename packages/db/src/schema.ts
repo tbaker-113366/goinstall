@@ -344,6 +344,10 @@ export interface EvDesigns {
   existing_demand_a: Numeric | null;
   id: Generated<string>;
   is_active: Generated<boolean>;
+  /**
+   * Kit for the install: [{"productId": uuid, "quantity": number}], catalogue items added to the proposal.
+   */
+  kit: Generated<Json>;
   load_management: boolean | null;
   main_fuse_a: number | null;
   max_demand_a: Numeric | null;

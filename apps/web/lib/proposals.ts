@@ -44,7 +44,8 @@ export async function designInputs(tx: Tx, projectId: string) {
       .select(["id", "name", "vat_rates", "shared_visit_discount_pence", "default_deposit_pct", "proposal_valid_days", "terms_and_conditions", "terms_file_id", "document_prefix"])
       .executeTakeFirstOrThrow(),
   ]);
-  const ids = [solar?.panel_product_id, solar?.inverter_product_id, solar?.battery_product_id, ev?.charger_product_id].filter((x): x is string => Boolean(x));
+  const kit = ((ev?.kit ?? []) as { productId: string; quantity: number }[]).filter((k) => k.quantity > 0);
+  const ids = [...new Set([solar?.panel_product_id, solar?.inverter_product_id, solar?.battery_product_id, ev?.charger_product_id, ...kit.map((k) => k.productId)].filter((x): x is string => Boolean(x)))];
   const products = ids.length ? await tx.selectFrom("products").select(["id", "name", "category", "sell_price_pence"]).where("id", "in", ids).execute() : [];
   const item = (id: string | null | undefined): CatalogueItem | null => {
     const p = products.find((x) => x.id === id);
@@ -52,7 +53,7 @@ export async function designInputs(tx: Tx, projectId: string) {
   };
   const built = buildLinesFromDesigns({
     solar: solar && solar.panel_count > 0 ? { panel: item(solar.panel_product_id), panelCount: solar.panel_count, kWp: Number(solar.kwp), inverter: item(solar.inverter_product_id), battery: item(solar.battery_product_id), batteryCount: solar.battery_count } : null,
-    ev: ev?.charger_product_id ? { charger: item(ev.charger_product_id), routeLengthM: ev.route_length_m === null ? null : Number(ev.route_length_m) } : null,
+    ev: ev?.charger_product_id || kit.length ? { charger: item(ev?.charger_product_id), routeLengthM: ev?.route_length_m == null ? null : Number(ev.route_length_m), kit: kit.map((k) => ({ item: item(k.productId), quantity: k.quantity })) } : null,
     vatRates: (company.vat_rates ?? {}) as VatRates,
     sharedVisitDiscountPence: company.shared_visit_discount_pence === null ? null : Number(company.shared_visit_discount_pence),
   });
