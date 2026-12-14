@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
+import jpeg from "jpeg-js";
 import { signInAs } from "./helpers";
 
 // Drawing a roof corner by corner, reshaping it, choosing a panel from the
@@ -6,6 +8,10 @@ import { signInAs } from "./helpers";
 // 8 Elm Close's design (one 8 m roof at the centre, so the plan shows 24 m).
 
 test.describe.configure({ timeout: 120_000 });
+
+const pgAdmin = process.env.PG_ADMIN_URL ?? "postgres://postgres:postgres@localhost:5432/postgres";
+const e2eDb = pgAdmin.replace(/\/[^/]*$/, "/goinstall_e2e");
+const psql = (sql: string) => execFileSync("psql", [e2eDb, "-v", "ON_ERROR_STOP=1", "-qtAc", sql], { encoding: "utf8" });
 test.use({ viewport: { width: 1440, height: 1400 } });
 
 async function planPoint(page: Page, x: number, y: number) {
@@ -15,6 +21,17 @@ async function planPoint(page: Page, x: number, y: number) {
 }
 
 test("draw an odd-shaped roof, reshape it, pick a panel and go full screen", async ({ page }) => {
+  // The e2e server has no Google key, so Google's aerial photo is stored
+  // directly (phase9h put the site at 51.45, -2.59): 20 m square of grey.
+  const size = 40;
+  const rgba = Buffer.alloc(size * size * 4, 128);
+  const pic = jpeg.encode({ data: rgba, width: size, height: size }, 80).data.toString("base64");
+  const response = JSON.stringify({ x0: -10, y0: -10, width: 20, height: 20, imageryDate: "2024-06-03", quality: "HIGH", jpeg: pic });
+  psql(`
+    insert into roof_data_cache (company_id, project_id, provider, lat, lng, status, imagery_quality, response)
+    select company_id, id, 'google_solar_photo', 51.45, -2.59, 'ok', 'HIGH', '${response}'::jsonb from projects where site_address_line1 = '8 Elm Close'
+    on conflict (company_id, project_id, provider) do update set response = excluded.response, fetched_at = now()`);
+
   await signInAs(page, "Alex Morgan");
   await page.goto("/contacts");
   await page.getByRole("link", { name: "Rachel Bennett" }).click();
@@ -23,6 +40,10 @@ test("draw an odd-shaped roof, reshape it, pick a panel and go full screen", asy
   await page.getByRole("navigation", { name: "Project sections" }).getByRole("link", { name: /Design$/ }).click();
   await page.waitForURL(/\/design$/);
   await expect(page.getByRole("button", { name: /Roof A · south/ })).toBeVisible();
+  // Google's sharp aerial photo (Solar API) is laid under the plan.
+  await expect(page.getByTestId("site-photo")).toBeAttached();
+  const photo = await page.request.get((await page.getByTestId("site-photo").getAttribute("href"))!);
+  expect(photo.headers()["content-type"]).toBe("image/jpeg");
 
   // A five-cornered roof to the east, gutter along the bottom (south) edge.
   const tools = page.getByRole("toolbar", { name: "Design tools" });

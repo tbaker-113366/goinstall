@@ -28,7 +28,16 @@ const fakeGoogle: GoogleMapsClient = {
     const flux = Array.from({ length: size * size }, (_, i) => 700 + ((i % size) / size) * 400);
     const mask = Array.from({ length: size * size }, (_, i) => (Math.abs((i % size) * px - radiusM) < 10 && Math.abs(Math.floor(i / size) * px - radiusM) < 10 ? 1 : 0));
     const band = { width: size, height: size, left, top, pixelWidth: px, pixelHeight: px, epsg: 32630 };
-    return { status: "ok", flux: { ...band, values: flux }, mask: { ...band, values: mask }, imageryDate: "2024-06-03", imageryQuality: "HIGH" };
+    // A made-up photo at 10 cm: grass with a grey roof square in the middle.
+    const ps = Math.ceil((radiusM * 2) / 0.1);
+    const rgbValues = new Uint8Array(ps * ps * 3);
+    for (let r = 0; r < ps; r++)
+      for (let c = 0; c < ps; c++) {
+        const roof = Math.abs(c * 0.1 - radiusM) < 6 && Math.abs(r * 0.1 - radiusM) < 4;
+        rgbValues.set(roof ? [120, 110, 105] : [90, 130, 70], (r * ps + c) * 3);
+      }
+    const rgb = { width: ps, height: ps, left, top, pixelWidth: 0.1, pixelHeight: 0.1, epsg: 32630, values: rgbValues };
+    return { status: "ok", flux: { ...band, values: flux }, mask: { ...band, values: mask }, rgb, imageryDate: "2024-06-03", imageryQuality: "HIGH" };
   },
   staticMapUrl: () => "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=",
 };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildFluxGrid, decodeFluxValues, encodeFluxValues, faceToPlan, fluxAt, latLngToUtm, panelFlux, panelYearlyKwh, planToLatLng, sunColour, utmZoneOfEpsg, type Raster } from "./solar-flux";
+import { buildFluxGrid, buildPhotoGrid, decodeFluxValues, encodeFluxValues, faceToPlan, fluxAt, latLngToUtm, panelFlux, panelYearlyKwh, planToLatLng, sunColour, utmZoneOfEpsg, type Raster } from "./solar-flux";
 
 describe("latLngToUtm", () => {
   it("matches known points", () => {
@@ -93,5 +93,36 @@ describe("sunColour", () => {
     expect(sunColour(1)).toBe("rgb(240,120,20)");
     expect(sunColour(0.6)).toBe("rgb(255,236,153)");
     expect(sunColour(0)).toBe("rgb(120,130,160)");
+  });
+});
+
+describe("buildPhotoGrid", () => {
+  it("puts the photo's colours at the right plan positions", () => {
+    const origin = { lat: 51.4545, lng: -2.5879 };
+    const { e, n } = latLngToUtm(origin.lat, origin.lng, 30);
+    // 40 m square at 0.1 m: red west of the centre, blue east.
+    const size = 400;
+    const values = new Uint8Array(size * size * 3);
+    for (let r = 0; r < size; r++)
+      for (let c = 0; c < size; c++) {
+        const i = (r * size + c) * 3;
+        if (c < size / 2) values[i] = 200;
+        else values[i + 2] = 200;
+      }
+    const rgb = { width: size, height: size, left: e - 20, top: n + 20, pixelWidth: 0.1, pixelHeight: 0.1, values };
+    const g = buildPhotoGrid(rgb, { zone: 30, south: false }, origin, { minX: -10, minY: -10, maxX: 10, maxY: 10 }, 0.5)!;
+    expect(g.cols).toBe(40);
+    const at = (x: number, y: number) => {
+      const c = Math.floor((x - g.x0) / g.cell);
+      const r = Math.floor((y - g.y0) / g.cell);
+      return Array.from(g.rgba.slice((r * g.cols + c) * 4, (r * g.cols + c) * 4 + 4));
+    };
+    expect(at(-5, 0)).toEqual([200, 0, 0, 255]);
+    expect(at(5, 3)).toEqual([0, 0, 200, 255]);
+  });
+
+  it("gives up when the photo doesn't cover the area", () => {
+    const rgb = { width: 2, height: 2, left: 0, top: 0, pixelWidth: 0.1, pixelHeight: 0.1, values: new Uint8Array(12) };
+    expect(buildPhotoGrid(rgb, { zone: 30, south: false }, { lat: 51.45, lng: -2.58 }, { minX: -5, minY: -5, maxX: 5, maxY: 5 })).toBeNull();
   });
 });

@@ -16,7 +16,7 @@ import {
   roofData,
   segmentsFromInsights,
 } from "@/lib/site";
-import { storedSunlight } from "@/lib/sunlight";
+import { storedSitePhoto, storedSunlight } from "@/lib/sunlight";
 import { surveyAnswers, surveyPhotos } from "@/lib/survey";
 import { cn } from "@/lib/utils";
 import { EnergyCard } from "./energy-card";
@@ -108,9 +108,14 @@ export default async function DesignPage({
       hasSolar && view === "solar"
         ? await storedSunlight(tx, id, position)
         : null;
+    const sitePhoto =
+      hasSolar && view === "solar"
+        ? await storedSitePhoto(tx, id, position)
+        : null;
     return {
       energy,
       sunlight,
+      sitePhoto,
       project,
       position,
       googleError: geocodeError ?? roof?.error ?? null,
@@ -184,11 +189,10 @@ export default async function DesignPage({
         savedAt: design.created_at.toISOString(),
       }
     : {
-        roofSource: roof?.insights ? "google_solar" : "drawn",
-        segments:
-          roof?.insights && position
-            ? segmentsFromInsights(roof.insights, position)
-            : [],
+        // Start with no roof faces: Google's outlines are often off, so the
+        // roofs are drawn on the photo (Google's are a button away).
+        roofSource: "drawn",
+        segments: [],
         panelProductId: null,
         inverterProductId: null,
         batteryProductId: project.products.includes("battery")
@@ -262,6 +266,11 @@ export default async function DesignPage({
               : (roof?.status ?? "not_configured")
           }
           aerial={aerial}
+          googleSegments={
+            roof?.insights && position
+              ? segmentsFromInsights(roof.insights, position)
+              : []
+          }
           position={position}
           mapsBrowserKey={
             process.env.NEXT_PUBLIC_GOOGLE_MAPS_BROWSER_KEY || null
@@ -269,6 +278,7 @@ export default async function DesignPage({
           canSearch={Boolean(googleMaps())}
           googleError={data.googleError}
           sunlight={data.sunlight}
+          sitePhoto={data.sitePhoto}
           panels={byCat("panel")}
           inverters={byCat("inverter")}
           batteries={byCat("battery")}

@@ -203,3 +203,78 @@ export function decodeFluxValues(b64: string): number[] {
   for (let i = 0; i < out.length; i++) out[i] = bin.charCodeAt(i * 2) | (bin.charCodeAt(i * 2 + 1) << 8);
   return out;
 }
+
+/** The aerial photo on the plan, north up, as RGBA bytes ready to encode as an image. */
+export interface PhotoGrid {
+  x0: number;
+  y0: number;
+  cell: number;
+  cols: number;
+  rows: number;
+  rgba: Uint8ClampedArray;
+}
+
+/**
+ * Resample Google's aerial photo (red, green, blue interleaved on a UTM grid)
+ * onto the plan, bilinear so it stays smooth when zoomed. Over a site this
+ * size plan → UTM is affine, so it's worked out once from three points.
+ * Returns null when the photo doesn't cover the area.
+ */
+export function buildPhotoGrid(
+  rgb: Raster,
+  utm: { zone: number; south: boolean },
+  origin: LatLng,
+  bounds: { minX: number; minY: number; maxX: number; maxY: number },
+  cell = 0.1,
+): PhotoGrid | null {
+  const cols = Math.max(1, Math.round((bounds.maxX - bounds.minX) / cell));
+  const rows = Math.max(1, Math.round((bounds.maxY - bounds.minY) / cell));
+  const toUtm = (x: number, y: number) => {
+    const ll = planToLatLng(origin, { x, y });
+    return latLngToUtm(ll.lat, ll.lng, utm.zone, utm.south);
+  };
+  const o = toUtm(bounds.minX, bounds.minY);
+  const ex = toUtm(bounds.maxX, bounds.minY);
+  const ey = toUtm(bounds.minX, bounds.maxY);
+  const w = bounds.maxX - bounds.minX;
+  const h = bounds.maxY - bounds.minY;
+  // UTM change per plan metre along x and y.
+  const dEx = (ex.e - o.e) / w;
+  const dNx = (ex.n - o.n) / w;
+  const dEy = (ey.e - o.e) / h;
+  const dNy = (ey.n - o.n) / h;
+  const rgba = new Uint8ClampedArray(cols * rows * 4);
+  const W = rgb.width;
+  const H = rgb.height;
+  let covered = 0;
+  for (let r = 0; r < rows; r++) {
+    const py = (r + 0.5) * cell;
+    for (let c = 0; c < cols; c++) {
+      const px = (c + 0.5) * cell;
+      const e = o.e + px * dEx + py * dEy;
+      const n = o.n + px * dNx + py * dNy;
+      // Pixel coordinates measured from pixel centres.
+      const fx = (e - rgb.left) / rgb.pixelWidth - 0.5;
+      const fy = (rgb.top - n) / rgb.pixelHeight - 0.5;
+      const i = (r * cols + c) * 4;
+      if (fx < 0 || fy < 0 || fx > W - 1 || fy > H - 1) continue;
+      const x0 = Math.floor(fx);
+      const y0 = Math.floor(fy);
+      const x1 = Math.min(W - 1, x0 + 1);
+      const y1 = Math.min(H - 1, y0 + 1);
+      const tx = fx - x0;
+      const ty = fy - y0;
+      for (let b = 0; b < 3; b++) {
+        const v00 = rgb.values[(y0 * W + x0) * 3 + b]!;
+        const v10 = rgb.values[(y0 * W + x1) * 3 + b]!;
+        const v01 = rgb.values[(y1 * W + x0) * 3 + b]!;
+        const v11 = rgb.values[(y1 * W + x1) * 3 + b]!;
+        rgba[i + b] = (v00 * (1 - tx) + v10 * tx) * (1 - ty) + (v01 * (1 - tx) + v11 * tx) * ty;
+      }
+      rgba[i + 3] = 255;
+      covered++;
+    }
+  }
+  if (covered < cols * rows * 0.5) return null;
+  return { x0: bounds.minX, y0: bounds.minY, cell, cols, rows, rgba };
+}

@@ -33,11 +33,12 @@ export function View3D({
         if (cancelled || !host.current) return;
         const m = new Map3DElement({
           center: { lat, lng, altitude: 0 },
-          range: 70,
-          tilt: 55,
+          range: 60,
+          tilt: 65,
           heading: 0,
         });
-        // Newer versions of the 3D map ask which imagery to show.
+        // Newer versions need the imagery mode set, or they show nothing 3D.
+        (m as unknown as { mode?: string }).mode = "SATELLITE";
         m.setAttribute("mode", "SATELLITE");
         m.style.width = "100%";
         m.style.height = "100%";
@@ -59,12 +60,19 @@ export function View3D({
           turned on for the browser key in Google Cloud.
         </p>
       ) : (
-        <div
-          ref={host}
-          role="img"
-          aria-label="3D view of the site. Drag to turn it, scroll to zoom."
-          className="size-full"
-        />
+        <>
+          <p className="absolute top-3 left-1/2 z-10 max-w-[70%] -translate-x-1/2 rounded-lg bg-card/95 px-3 py-1.5 text-center text-[12px] text-ink-2 shadow">
+            Drag to move, right-drag (or Ctrl-drag) to tilt and turn.
+            Google&rsquo;s 3D covers most towns and cities; elsewhere the roof
+            shows flat.
+          </p>
+          <div
+            ref={host}
+            role="img"
+            aria-label="3D view of the site. Drag to turn it, scroll to zoom."
+            className="size-full"
+          />
+        </>
       )}
     </div>
   );

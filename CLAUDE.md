@@ -100,9 +100,13 @@ design rules: never invent rule values).
   straight from the product library. Full screen is remembered per device.
   "3D view" shows Google's photorealistic 3D of the site to look at (needs
   the Map Tiles API on the browser key); panels are placed on the plan only.
-  The designer opens on the site photo (Google's zoom-20 picture with the four
-  sharper zoom-21 quarters over it, zooms to 16×); "Map" switches to the live
-  Google map, which can't zoom as far.
+  The designer opens on the site photo, zooming to 16×: Google's Solar API
+  aerial photo (about 10 cm a pixel where Google has it, fetched with the
+  sunlight map on first open: one billed call kept 30 days) over the Static
+  Maps zoom-20/21 pictures. "Map" switches to the live Google map, which can't
+  zoom as far. New designs start with no roof faces (the business asked):
+  Google's outlines are a button under Roof faces, and "Remove all roof faces"
+  clears them.
 
 ## Environments
 

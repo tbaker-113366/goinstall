@@ -74,8 +74,12 @@ import {
   saveSolarDesignAction,
   type SolarDesignPayload,
 } from "@/lib/actions/design";
-import { loadSunlightAction, relocateSiteAction } from "@/lib/actions/site";
-import type { StoredSunlight } from "@/lib/sunlight";
+import {
+  loadSitePhotoAction,
+  loadSunlightAction,
+  relocateSiteAction,
+} from "@/lib/actions/site";
+import type { SitePhoto, StoredSunlight } from "@/lib/sunlight";
 import { AddressSearch } from "./address-search";
 import { cn, timeAgo } from "@/lib/utils";
 import { SitePlanCard, StringsCard, type PlanItem } from "./designer-cards";
@@ -124,6 +128,8 @@ export interface SolarDesignerProps {
   } | null;
   roofStatus: string;
   aerial: { url: string; widthM: number } | null;
+  /** Google's detected roof faces, offered as a starting point; designs start empty. */
+  googleSegments?: Segment[];
   /** Site centre, for the live Google map. */
   position: { lat: number; lng: number } | null;
   /** Browser key for the Maps JavaScript API (referrer-restricted); without it the static aerial image is used. */
@@ -134,6 +140,8 @@ export interface SolarDesignerProps {
   googleError?: string | null;
   /** Google's sunlight map for this site, when loaded in the last 30 days. */
   sunlight?: StoredSunlight | null;
+  /** Google's sharp aerial photo, when stored (it's fetched on first open otherwise). */
+  sitePhoto?: SitePhoto | null;
   panels: CatalogueOption[];
   inverters: CatalogueOption[];
   batteries: CatalogueOption[];
@@ -219,6 +227,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const router = useRouter();
   const [segments, setSegments] = useState<Segment[]>(props.initial.segments);
   const [roofSource, setRoofSource] = useState(props.initial.roofSource);
+  const [googleSegments, setGoogleSegments] = useState(
+    props.googleSegments ?? [],
+  );
   const [panelId, setPanelId] = useState<string | null>(
     props.initial.panelProductId ?? props.panels[0]?.id ?? null,
   );
@@ -268,6 +279,11 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const [moving, setMoving] = useState<string | null>(null);
   const [shading, setShading] = useState(false);
   const [sunOn, setSunOn] = useState(false);
+  const [photo, setPhoto] = useState<SitePhoto | null>(props.sitePhoto ?? null);
+  // "none": Google has no sharp photo here; "loading" while it's fetched.
+  const [photoState, setPhotoState] = useState<"idle" | "loading" | "none">(
+    "idle",
+  );
   const [sunData, setSunData] = useState<StoredSunlight | null>(
     props.sunlight ?? null,
   );
@@ -897,33 +913,42 @@ export function SolarDesigner(props: SolarDesignerProps) {
     setPosition(r.position);
     setSunData(null);
     setSunOn(false);
+    setPhoto(null);
     setAerial({
       url: `/api/maps/aerial/${props.projectId}?at=${r.position.lat.toFixed(6)},${r.position.lng.toFixed(6)}`,
       widthM: r.aerialWidthM!,
     });
     setRoofStatus(r.roofStatus ?? "error");
     const found = r.segments ?? [];
-    if (
-      found.length &&
-      (!segments.length ||
-        window.confirm(
-          `Google found ${found.length} roof face${found.length === 1 ? "" : "s"} here. Replace the current roofs with them? Panels on the current roofs are removed.`,
-        ))
-    ) {
-      setSegments(found);
-      setRoofSource("google_solar");
-      setSelectedSeg(found[0]!.id);
-      setPlanStrings(null);
-      flash(
-        `Moved to ${search.trim()} with ${found.length} roof face${found.length === 1 ? "" : "s"} from Google.`,
-      );
-    } else
-      flash(
-        found.length
-          ? `Moved to ${search.trim()}. Your roofs are kept.`
-          : `Moved to ${search.trim()}. Google has no roof data here: use Draw roof.`,
-      );
+    setGoogleSegments(found);
+    flash(
+      `Moved to ${search.trim()}. Click each corner of a roof face to draw it${found.length ? `, or use Google's ${found.length} roof outline${found.length === 1 ? "" : "s"} under Roof faces` : ""}.`,
+    );
   }
+
+  // Fetch Google's sharp photo (with the sunlight map, one billed call kept
+  // 30 days) the first time the site is opened, or after it moves.
+  const photoFor = useRef<string | null>(null);
+  useEffect(() => {
+    if (photo || !props.canSearch || !position) return;
+    const key = `${position.lat},${position.lng}`;
+    if (photoFor.current === key) return;
+    photoFor.current = key;
+    let cancelled = false;
+    setPhotoState("loading");
+    void loadSitePhotoAction(props.projectId).then((r) => {
+      if (cancelled) return;
+      if (r.photo) {
+        setPhoto(r.photo);
+        setPhotoState("idle");
+      } else setPhotoState("none");
+      if (r.sunlight) setSunData((cur) => cur ?? r.sunlight!);
+    });
+    return () => {
+      cancelled = true;
+      photoFor.current = null;
+    };
+  }, [photo, position, props.canSearch, props.projectId]);
 
   async function toggleSunlight(on: boolean) {
     if (!on || sunData) return setSunOn(on);
@@ -950,6 +975,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
     if (r.error || !r.sunlight)
       return flash(r.error ?? "The sunlight map couldn't be loaded.");
     setSunData(r.sunlight);
+    if (r.photo) setPhoto(r.photo);
     setSunOn(true);
   }
   const sunWatts = Number(panel?.specs.watts_peak) || 0;
@@ -1176,6 +1202,18 @@ export function SolarDesigner(props: SolarDesignerProps) {
             ))}
           </g>
         ))}
+      {!useMap && photo && (
+        <image
+          href={`/api/projects/${props.projectId}/design/photo?v=${encodeURIComponent(photo.fetchedAt)}`}
+          x={photo.x0}
+          y={photo.y0}
+          width={photo.width}
+          height={photo.height}
+          preserveAspectRatio="none"
+          pointerEvents="none"
+          data-testid="site-photo"
+        />
+      )}
       {heatmap && sunGrid && (
         <image
           href={heatmap}
@@ -1787,6 +1825,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
             </span>{" "}
             kWh a year
           </span>
+          {photoState === "loading" && (
+            <span className="text-ink-3">Loading sharp photo…</span>
+          )}
           {full && <span className="ml-auto text-ink-3">{savedLabel}</span>}
         </div>
         {props.canSearch && (
@@ -2426,6 +2467,54 @@ export function SolarDesigner(props: SolarDesignerProps) {
           >
             <Plus className="size-4" aria-hidden /> Add roof face
           </button>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+            {segments.length === 0 && googleSegments.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSegments(googleSegments);
+                  setRoofSource("google_solar");
+                  setSelectedSeg(googleSegments[0]!.id);
+                  setPlanStrings(null);
+                  flash(
+                    `Added Google's ${googleSegments.length} roof outline${googleSegments.length === 1 ? "" : "s"}. Check each against the photo.`,
+                  );
+                }}
+                className="font-semibold text-accent-strong hover:underline"
+              >
+                Use Google&rsquo;s roof outlines ({googleSegments.length})
+              </button>
+            )}
+            {segments.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  const panels = segments.reduce(
+                    (n, x) => n + x.panels.length,
+                    0,
+                  );
+                  if (
+                    panels > 0 &&
+                    !window.confirm(
+                      `Remove all ${segments.length} roof faces and their ${panels} panels?`,
+                    )
+                  )
+                    return;
+                  setSegments([]);
+                  setRoofSource("drawn");
+                  setSelectedSeg(null);
+                  setSelectedPanel(null);
+                  setPlanStrings(null);
+                  flash(
+                    "All roof faces removed. Use Draw roof to add each face.",
+                  );
+                }}
+                className="font-semibold text-red-700 hover:underline"
+              >
+                Remove all roof faces
+              </button>
+            )}
+          </div>
         </section>
 
         {seg && (
