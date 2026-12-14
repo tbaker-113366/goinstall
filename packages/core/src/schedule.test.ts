@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { allDaySpan, bookingDates, bookingLength, bookingSpan, bookingTitle, calendarRange, formatLength, findClashes, icalFeed, installBookingTypes, needsScaffold, weekStart } from "./schedule";
+import { allDaySpan, bookingDates, bookingPeople, engineerGrid, bookingLength, bookingSpan, bookingTitle, calendarRange, formatLength, findClashes, icalFeed, installBookingTypes, needsScaffold, weekStart } from "./schedule";
 
 describe("schedule", () => {
   it("finds the Monday and spans working days", () => {
@@ -88,5 +88,43 @@ describe("schedule", () => {
     expect(ics).toContain("DTEND;VALUE=DATE:20261105\r\n");
     expect(ics).toContain("SUMMARY:Install\\, 14 Elm Close\; solar\r\n");
     expect(ics.endsWith("END:VCALENDAR\r\n")).toBe(true);
+  });
+});
+
+describe("engineerGrid", () => {
+  const days = ["2026-12-14", "2026-12-15", "2026-12-16"];
+  const engineers = [
+    { id: "u2", name: "Zoe Price", teamId: "t1" },
+    { id: "u1", name: "Dan Hughes", teamId: "t1" },
+    { id: "u3", name: "Sam Lee", teamId: null },
+  ];
+
+  it("puts each booking on the rows of the people on it, on each day it covers", () => {
+    const rows = engineerGrid(
+      days,
+      [
+        { id: "b1", dates: ["2026-12-15", "2026-12-16", "2026-12-17"], assignments: [{ role: "team", teamId: "t1", userId: null }] },
+        { id: "b2", dates: ["2026-12-14"], assignments: [{ role: "engineer", teamId: null, userId: "u3" }, { role: "electrician", teamId: null, userId: "u9" }] },
+        { id: "b3", dates: ["2026-12-16"], assignments: [] },
+        { id: "b4", dates: ["2026-12-20"], assignments: [{ role: "engineer", teamId: null, userId: "u1" }] },
+      ],
+      engineers,
+      new Map([["u9", "Office Olly"]]),
+    );
+    expect(rows.map((r) => r.name)).toEqual(["Dan Hughes", "Sam Lee", "Zoe Price", "Office Olly", "Not assigned"]);
+    expect(rows[0]!.cells).toEqual({ "2026-12-14": [], "2026-12-15": ["b1"], "2026-12-16": ["b1"] });
+    expect(rows[1]!.cells["2026-12-14"]).toEqual(["b2"]);
+    expect(rows[3]!.cells["2026-12-14"]).toEqual(["b2"]);
+    expect(rows[4]!.id).toBeNull();
+    expect(rows[4]!.cells["2026-12-16"]).toEqual(["b3"]);
+  });
+
+  it("tells people named on a booking from team members", () => {
+    expect(
+      bookingPeople({ id: "b", dates: [], assignments: [{ role: "team", teamId: "t1", userId: null }, { role: "engineer", teamId: null, userId: "u1" }] }, engineers),
+    ).toEqual([
+      { userId: "u1", direct: true },
+      { userId: "u2", direct: false },
+    ]);
   });
 });

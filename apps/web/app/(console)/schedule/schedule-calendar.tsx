@@ -1,6 +1,6 @@
 "use client";
 
-import type { CalendarView } from "@goinstall/core";
+import { engineerGrid, type CalendarView } from "@goinstall/core";
 import { AlertTriangle, ChevronLeft, ChevronRight, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
@@ -8,8 +8,15 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { ActionForm, FormMessage, SubmitButton, type FormState } from "@/components/forms";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Field, Input, Select } from "@/components/ui/input";
-import { notifyBookingCustomerAction, rescheduleBookingAction } from "@/lib/actions/bookings";
+import { dragBookingToEngineerAction, notifyBookingCustomerAction, rescheduleBookingAction, saveBookingPeopleAction } from "@/lib/actions/bookings";
 import { cn } from "@/lib/utils";
+
+export interface Person {
+  id: string;
+  full_name: string;
+  role: string;
+  team_id: string | null;
+}
 
 export interface CalendarEvent {
   id: string;
@@ -25,6 +32,15 @@ export interface CalendarEvent {
   startTime: string | null;
   people: { role: string; name: string }[];
   teamId: string | null;
+  assignments: { role: string; teamId: string | null; userId: string | null }[];
+  /** Who's on it, by role, for the People form. */
+  assigned: {
+    teamId: string | null;
+    electricianId: string | null;
+    surveyorId: string | null;
+    scaffolderId: string | null;
+    engineerIds: string[];
+  };
   status: string;
   notifiedAt: string | null;
   confirmedAt: string | null;
@@ -64,6 +80,10 @@ export function ScheduleCalendar({
   events,
   teams,
   team,
+  engineers,
+  users,
+  engineer,
+  byEngineer,
 }: {
   view: CalendarView;
   date: string;
@@ -72,6 +92,10 @@ export function ScheduleCalendar({
   events: CalendarEvent[];
   teams: { id: string; name: string }[];
   team: string | null;
+  engineers: { id: string; name: string; teamId: string | null }[];
+  users: Person[];
+  engineer: string | null;
+  byEngineer: boolean;
 }) {
   const router = useRouter();
   const pathname = usePathname();
@@ -83,7 +107,7 @@ export function ScheduleCalendar({
   if (found) last.current = found;
   const open = openId ? (found ?? last.current) : null;
 
-  const href = (o: { view?: CalendarView; date?: string; team?: string | null }) => {
+  const href = (o: { view?: CalendarView; date?: string; team?: string | null; engineer?: string | null; by?: "engineer" | null }) => {
     const p = new URLSearchParams(params.toString());
     p.delete("week");
     p.set("view", o.view ?? view);
@@ -91,8 +115,15 @@ export function ScheduleCalendar({
     const t = o.team === undefined ? team : o.team;
     if (t) p.set("team", t);
     else p.delete("team");
+    const en = o.engineer === undefined ? engineer : o.engineer;
+    if (en) p.set("engineer", en);
+    else p.delete("engineer");
+    const by = o.by === undefined ? (byEngineer ? "engineer" : null) : o.by;
+    if (by) p.set("by", by);
+    else p.delete("by");
     return `${pathname}?${p}`;
   };
+  const engineerLayout = byEngineer && view !== "month";
   const on = (d: string) => events.filter((e) => e.dates.includes(d)).sort(byTime);
   const heading =
     view === "day" ? day(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" }) : view === "week" ? `Week of ${day(range.from, { day: "numeric", month: "long", year: "numeric" })}` : day(date, { month: "long", year: "numeric" });
@@ -127,6 +158,39 @@ export function ScheduleCalendar({
               ))}
             </Select>
           </label>
+          <label className="flex items-center gap-2 text-sm font-semibold text-ink-2">
+            Engineer
+            <Select value={engineer ?? ""} onChange={(e) => router.push(href({ engineer: e.target.value || null }))} className="h-9 w-auto">
+              <option value="">Everyone</option>
+              {engineers.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.name}
+                </option>
+              ))}
+            </Select>
+          </label>
+          {view !== "month" && (
+            <nav aria-label="Layout" className="flex rounded-md border p-0.5">
+              {(
+                [
+                  [null, "Calendar"],
+                  ["engineer", "Engineers"],
+                ] as const
+              ).map(([by, label]) => (
+                <Link
+                  key={label}
+                  href={href({ by })}
+                  aria-current={(by === "engineer") === byEngineer ? "page" : undefined}
+                  className={cn(
+                    "rounded-[5px] px-3 py-1.5 text-sm font-semibold text-ink-2 hover:bg-muted",
+                    (by === "engineer") === byEngineer && "bg-accent-tint text-accent-strong hover:bg-accent-tint",
+                  )}
+                >
+                  {label}
+                </Link>
+              ))}
+            </nav>
+          )}
           <nav aria-label="Calendar view" className="flex rounded-md border p-0.5">
             {(["day", "week", "month"] as const).map((v) => (
               <Link
@@ -149,7 +213,17 @@ export function ScheduleCalendar({
         </p>
       )}
 
-      {view === "month" ? (
+      {engineerLayout ? (
+        <EngineerGrid
+          days={range.days}
+          today={today}
+          events={events}
+          engineers={engineer ? engineers.filter((u) => u.id === engineer) : engineers}
+          users={users}
+          onOpen={setOpenId}
+          dayHref={(d) => href({ view: "day", date: d })}
+        />
+      ) : view === "month" ? (
         <table className="w-full table-fixed border-collapse">
           <caption className="sr-only">Bookings in {heading}</caption>
           <thead>
@@ -236,17 +310,33 @@ export function ScheduleCalendar({
         ))}
       </div>
 
-      <EventDetails e={open} teams={teams} onClose={() => setOpenId(null)} onMoved={(d) => router.push(href({ date: d }))} />
+      <EventDetails e={open} teams={teams} users={users} onClose={() => setOpenId(null)} onMoved={(d) => router.push(href({ date: d }))} />
     </section>
   );
 }
 
-function EventChip({ e, compact, onOpen }: { e: CalendarEvent; compact?: boolean; onOpen: (id: string) => void }) {
+function EventChip({ e, compact, onOpen, drag }: { e: CalendarEvent; compact?: boolean; onOpen: (id: string) => void; drag?: { userId: string | null; date: string } }) {
   return (
     <button
       type="button"
       onClick={() => onOpen(e.id)}
-      className={cn("w-full min-w-0 rounded-[6px] border-l-4 px-2 text-left leading-snug", compact ? "py-0.5 text-xs" : "py-1.5 text-[13px]", TONES[e.type], e.clash && "ring-2 ring-warning")}
+      draggable={Boolean(drag)}
+      onDragStart={
+        drag
+          ? (ev) => {
+              ev.dataTransfer.setData("text/booking", e.id);
+              ev.dataTransfer.setData("text/from-user", drag.userId ?? "");
+              ev.dataTransfer.setData("text/from-date", drag.date);
+              ev.dataTransfer.effectAllowed = "move";
+            }
+          : undefined
+      }
+      className={cn(
+        "w-full min-w-0 rounded-[6px] border-l-4 px-2 text-left leading-snug",
+        compact ? "py-0.5 text-xs" : "py-1.5 text-[13px]",
+        TONES[e.type],
+        e.clash && "ring-2 ring-warning",
+      )}
     >
       <span className="block truncate font-semibold">
         {e.responses.some((r) => r.response === "declined") ? (
@@ -268,7 +358,19 @@ function EventChip({ e, compact, onOpen }: { e: CalendarEvent; compact?: boolean
 }
 
 /** The booking's details in a dialog (Escape or Close shuts it), with Reschedule and Notify customer. */
-function EventDetails({ e, teams, onClose, onMoved }: { e: CalendarEvent | null; teams: { id: string; name: string }[]; onClose: () => void; onMoved: (date: string) => void }) {
+function EventDetails({
+  e,
+  teams,
+  users,
+  onClose,
+  onMoved,
+}: {
+  e: CalendarEvent | null;
+  teams: { id: string; name: string }[];
+  users: Person[];
+  onClose: () => void;
+  onMoved: (date: string) => void;
+}) {
   const ref = useRef<HTMLDialogElement>(null);
   const [notice, setNotice] = useState<FormState>({});
   const [pending, start] = useTransition();
@@ -353,6 +455,8 @@ function EventDetails({ e, teams, onClose, onMoved }: { e: CalendarEvent | null;
             </p>
           )}
 
+          <PeopleForm key={`people-${e.id}`} e={e} teams={teams} users={users} />
+
           <ActionForm
             key={e.id}
             action={async (prev, form) => {
@@ -412,5 +516,198 @@ function EventDetails({ e, teams, onClose, onMoved }: { e: CalendarEvent | null;
         </div>
       )}
     </dialog>
+  );
+}
+
+/** Who's on the booking: team, electrician and engineers for installs; engineers for tasks; one surveyor or scaffolder. */
+function PeopleForm({ e, teams, users }: { e: CalendarEvent; teams: { id: string; name: string }[]; users: Person[] }) {
+  const staff = users.filter((u) => u.role !== "subcontractor");
+  const pick = (name: string, label: string, list: Person[], value: string | null) => (
+    <Field label={label} htmlFor={`pp-${name}`}>
+      <Select id={`pp-${name}`} name={name} defaultValue={value ?? ""} className="w-52">
+        <option value="">None</option>
+        {list.map((u) => (
+          <option key={u.id} value={u.id}>
+            {u.full_name}
+          </option>
+        ))}
+      </Select>
+    </Field>
+  );
+  return (
+    <ActionForm action={(prev, form) => saveBookingPeopleAction(e.id, prev, form)} className="flex flex-col gap-3 rounded-lg border p-3">
+      <h3 className="text-sm font-bold">People</h3>
+      <div className="flex flex-wrap items-end gap-3">
+        {e.type === "install" && teams.length > 0 && (
+          <Field label="Install team" htmlFor="pp-team">
+            <Select id="pp-team" name="team_id" defaultValue={e.assigned.teamId ?? ""} className="w-52">
+              <option value="">None</option>
+              {teams.map((t) => (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ))}
+            </Select>
+          </Field>
+        )}
+        {e.type === "install" && pick("electrician_id", "Electrician sign-off", staff, e.assigned.electricianId)}
+        {e.type === "survey" && pick("surveyor_id", "Surveyor", staff, e.assigned.surveyorId)}
+        {(e.type === "scaffold_up" || e.type === "scaffold_down") &&
+          pick(
+            "scaffolder_id",
+            "Scaffolder",
+            users.filter((u) => u.role === "subcontractor"),
+            e.assigned.scaffolderId,
+          )}
+      </div>
+      {(e.type === "install" || e.type === "task") && (
+        <fieldset>
+          <legend className="mb-1.5 text-sm font-medium">Engineers</legend>
+          <div className="flex flex-wrap gap-2">
+            {users.map((u) => (
+              <label key={u.id} className="flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1 text-sm has-checked:border-primary has-checked:bg-accent-tint">
+                <input type="checkbox" name="engineer_ids" value={u.id} defaultChecked={e.assigned.engineerIds.includes(u.id)} className="size-4 accent-primary" />
+                {u.full_name}
+                {u.role === "subcontractor" && <span className="text-xs text-muted-foreground">(subcontractor)</span>}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+      )}
+      <div>
+        <SubmitButton pendingText="Saving…">Save people</SubmitButton>
+      </div>
+    </ActionForm>
+  );
+}
+
+/**
+ * Schedule by engineer: a row per engineer (and Not assigned), a column per
+ * day. Drag a job to another engineer or day to hand it over or move it;
+ * the booking's People and Reschedule forms are the keyboard alternative.
+ */
+function EngineerGrid({
+  days,
+  today,
+  events,
+  engineers,
+  users,
+  onOpen,
+  dayHref,
+}: {
+  days: string[];
+  today: string;
+  events: CalendarEvent[];
+  engineers: { id: string; name: string; teamId: string | null }[];
+  users: Person[];
+  onOpen: (id: string) => void;
+  dayHref: (d: string) => string;
+}) {
+  const router = useRouter();
+  const [pending, start] = useTransition();
+  const [over, setOver] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const names = new Map(users.map((u) => [u.id, u.full_name]));
+  // Team members count as on a job their team is booked for.
+  const everyone = users.map((u) => ({
+    id: u.id,
+    name: u.full_name,
+    teamId: u.team_id,
+  }));
+  const listed = new Set(engineers.map((e) => e.id));
+  const rows = engineerGrid(
+    days,
+    events.map((e) => ({
+      id: e.id,
+      dates: e.dates,
+      assignments: e.assignments,
+    })),
+    [...engineers, ...everyone.filter((u) => !listed.has(u.id) && events.some((e) => e.assignments.some((a) => a.userId === u.id)))],
+    names,
+  ).filter((r) => r.id === null || listed.has(r.id) || days.some((d) => r.cells[d]!.length));
+  const byId = new Map(events.map((e) => [e.id, e]));
+  const cols = `minmax(140px, 0.9fr) repeat(${days.length}, minmax(${days.length > 1 ? 120 : 240}px, 1fr))`;
+
+  const drop = (ev: React.DragEvent<HTMLDivElement>, userId: string | null, date: string) => {
+    ev.preventDefault();
+    setOver(null);
+    const id = ev.dataTransfer.getData("text/booking");
+    if (!id) return;
+    const fromUserId = ev.dataTransfer.getData("text/from-user") || null;
+    const fromDate = ev.dataTransfer.getData("text/from-date");
+    if (fromUserId === userId && fromDate === date) return;
+    start(async () => {
+      const r = await dragBookingToEngineerAction(id, {
+        fromDate,
+        toDate: date,
+        fromUserId,
+        toUserId: userId,
+      });
+      setError(r.error ?? null);
+      router.refresh();
+    });
+  };
+
+  return (
+    <div className={cn("overflow-x-auto", pending && "opacity-70")}>
+      {error && (
+        <p role="alert" className="border-b bg-red-50 px-4 py-2 text-sm text-red-900">
+          {error}
+        </p>
+      )}
+      <div role="table" aria-label="Bookings by engineer" className="min-w-[760px]">
+        <div role="row" className="grid border-b bg-surface-subtle text-[13px] font-semibold text-ink-2" style={{ gridTemplateColumns: cols }}>
+          <span role="columnheader" className="px-3.5 py-2.5">
+            Engineer
+          </span>
+          {days.map((d) => (
+            <Link role="columnheader" key={d} href={dayHref(d)} className={cn("border-l px-3.5 py-2.5 hover:bg-muted", d === today && "text-primary")}>
+              {day(d, { weekday: "short", day: "numeric" })}
+            </Link>
+          ))}
+        </div>
+        {rows.map((r) => (
+          <div role="row" key={r.id ?? "none"} className="grid border-b last:border-b-0" style={{ gridTemplateColumns: cols }}>
+            <span role="rowheader" className={cn("flex items-center px-3.5 py-3 text-sm font-semibold", r.id === null && "text-ink-3")}>
+              {r.name}
+            </span>
+            {days.map((d) => {
+              const key = `${r.id ?? "none"}:${d}`;
+              const list = r.cells[d]!.map((id) => byId.get(id)!)
+                .filter(Boolean)
+                .sort(byTime);
+              return (
+                <div
+                  role="cell"
+                  key={d}
+                  aria-label={`${r.name}, ${day(d, { weekday: "long", day: "numeric", month: "long" })}: ${list.length ? list.map((e) => e.title).join(", ") : "free"}`}
+                  className={cn(
+                    "flex min-h-16 min-w-0 flex-col gap-1 border-l p-1.5",
+                    ["6", "0"].includes(String(new Date(`${d}T12:00:00Z`).getUTCDay())) && "bg-surface-subtle",
+                    over === key && "bg-accent-tint/60",
+                  )}
+                  data-testid={`cell-${r.name}-${d}`}
+                  onDragOver={(ev) => {
+                    if (ev.dataTransfer.types.includes("text/booking")) {
+                      ev.preventDefault();
+                      setOver(key);
+                    }
+                  }}
+                  onDragLeave={() => setOver((o) => (o === key ? null : o))}
+                  onDrop={(ev) => drop(ev, r.id, d)}
+                >
+                  {list.map((e) => (
+                    <EventChip key={e.id} e={e} compact={days.length > 1} onOpen={onOpen} drag={{ userId: r.id, date: d }} />
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        ))}
+      </div>
+      <p className="border-t px-4 py-2 text-xs text-ink-3">
+        Drag a job onto another engineer or day to hand it over or move it. Click a job to change who&rsquo;s on it from the keyboard.
+      </p>
+    </div>
   );
 }

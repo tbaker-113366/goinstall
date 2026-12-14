@@ -60,6 +60,13 @@ design rules: never invent rule values).
   out. Drafts use the current template; sent proposals keep theirs.
 - Schedule: one calendar (day / week / month) with a team filter; clicking a
   booking shows it with Reschedule and Notify customer.
+  Engineers layout (day/week, `?by=engineer`): a row per installer or
+  subcontractor (plus Not assigned; team members count as on their team's
+  jobs). Drag a job onto another engineer or day to hand it over or move it
+  (surveys change surveyor, scaffold the scaffolder); an Engineer filter sits
+  beside the team filter, and the booking pop-up has People to change who's
+  on it (team, electrician, engineers, surveyor, scaffolder). Changes notify
+  them and ask for an accept again.
 - Project tabs: Schedule (bookings written like calendar invites: type,
   title, when, where, guests, description; any booking type incl. "Other
   visit") and Handover (installer photos, checklist readings, electrical

@@ -1,4 +1,4 @@
-import { bookingDates, bookingTitle, calendarRange, ukDate, type CalendarView, type LengthUnit } from "@goinstall/core";
+import { bookingDates, bookingPeople, bookingTitle, calendarRange, ukDate, type CalendarView, type LengthUnit } from "@goinstall/core";
 import { z } from "zod";
 import Link from "next/link";
 import { PageHeader } from "@/components/domain";
@@ -16,13 +16,27 @@ const VIEWS = ["day", "week", "month"] as const;
 const londonTime = (d: Date) => new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/London", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
 
 /** One calendar for every booking: day, week or month, optionally for one team. */
-export default async function SchedulePage({ searchParams }: { searchParams: Promise<{ view?: string; date?: string; team?: string; week?: string }> }) {
+export default async function SchedulePage({
+  searchParams,
+}: {
+  searchParams: Promise<{
+    view?: string;
+    date?: string;
+    team?: string;
+    week?: string;
+    by?: string;
+    engineer?: string;
+  }>;
+}) {
   const sp = await searchParams;
   const view: CalendarView = VIEWS.includes(sp.view as CalendarView) ? (sp.view as CalendarView) : "week";
   const raw = sp.date ?? sp.week; // ?week= links from before the calendar changed
   const date = raw && z.iso.date().safeParse(raw).success ? raw : ukDate(new Date());
   const range = calendarRange(view, date);
   const team = sp.team && z.uuid().safeParse(sp.team).success ? sp.team : null;
+  const engineer = sp.engineer && z.uuid().safeParse(sp.engineer).success ? sp.engineer : null;
+  // "Engineers": one row per engineer (day and week views).
+  const byEngineer = sp.by === "engineer";
 
   const { bookings, people, isAdmin, projects, contacts } = await asUser(async (tx, s) => ({
     bookings: await loadBookings(tx, { from: range.from, to: range.to }),
@@ -57,32 +71,55 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
 
   const members = team ? new Set(people.users.filter((u) => u.team_id === team).map((u) => u.id)) : null;
   const onTeam = (b: ScheduleBooking) => !team || b.assignments.some((a) => a.teamId === team || (a.userId && members!.has(a.userId)));
-  const events: CalendarEvent[] = bookings.filter(onTeam).map((b) => ({
-    id: b.id,
-    type: b.type,
-    title: bookingTitle(b.type, b.products, b.title),
-    customer: b.contactName,
-    address: b.address,
-    projectId: b.projectId,
-    dates: bookingDates(b.startsAt, b.endsAt),
-    allDay: b.allDay,
-    time: b.allDay ? null : `${londonTime(b.startsAt)}–${londonTime(b.endsAt)}`,
-    startTime: b.allDay ? null : londonTime(b.startsAt),
-    people: b.assignments.map((a) => ({ role: a.role, name: a.name })),
-    teamId: b.assignments.find((a) => a.role === "team")?.teamId ?? null,
-    status: b.status,
-    notifiedAt: b.customerNotifiedAt?.toISOString() ?? null,
-    confirmedAt: b.customerConfirmedAt?.toISOString() ?? null,
-    clash: b.clashes.length > 0,
-    notes: b.notes,
-    responses: b.responses,
+  // Engineers: installers and subcontractors (and anyone else put on a job shows up as they're booked).
+  const everyone = people.users.map((u) => ({
+    id: u.id,
+    name: u.full_name,
+    teamId: u.team_id,
   }));
+  const engineers = people.users.filter((u) => u.role === "installer" || u.role === "subcontractor").map((u) => ({ id: u.id, name: u.full_name, teamId: u.team_id }));
+  const peopleOn = (b: ScheduleBooking) => bookingPeople({ id: b.id, dates: [], assignments: b.assignments }, everyone).map((p) => p.userId);
+  const forEngineer = (b: ScheduleBooking) => !engineer || peopleOn(b).includes(engineer);
+  const events: CalendarEvent[] = bookings
+    .filter((b) => onTeam(b) && forEngineer(b))
+    .map((b) => ({
+      id: b.id,
+      type: b.type,
+      title: bookingTitle(b.type, b.products, b.title),
+      customer: b.contactName,
+      address: b.address,
+      projectId: b.projectId,
+      dates: bookingDates(b.startsAt, b.endsAt),
+      allDay: b.allDay,
+      time: b.allDay ? null : `${londonTime(b.startsAt)}–${londonTime(b.endsAt)}`,
+      startTime: b.allDay ? null : londonTime(b.startsAt),
+      people: b.assignments.map((a) => ({ role: a.role, name: a.name })),
+      teamId: b.assignments.find((a) => a.role === "team")?.teamId ?? null,
+      assignments: b.assignments.map((a) => ({
+        role: a.role,
+        teamId: a.teamId,
+        userId: a.userId,
+      })),
+      assigned: {
+        teamId: b.assignments.find((a) => a.role === "team")?.teamId ?? null,
+        electricianId: b.assignments.find((a) => a.role === "electrician")?.userId ?? null,
+        surveyorId: b.assignments.find((a) => a.role === "surveyor")?.userId ?? null,
+        scaffolderId: b.assignments.find((a) => a.role === "scaffolder")?.userId ?? null,
+        engineerIds: b.assignments.filter((a) => a.role === "engineer" && a.userId).map((a) => a.userId!),
+      },
+      status: b.status,
+      notifiedAt: b.customerNotifiedAt?.toISOString() ?? null,
+      confirmedAt: b.customerConfirmedAt?.toISOString() ?? null,
+      clash: b.clashes.length > 0,
+      notes: b.notes,
+      responses: b.responses,
+    }));
 
   return (
     <>
       <PageHeader
         title="Schedule"
-        description="Every survey, installation and scaffold booking. Click a booking to see it, move it or tell the customer."
+        description="Every survey, installation and scaffold booking. Click a booking to see it, change who's on it, move it or tell the customer. Engineers shows a row per engineer: drag a job to another engineer or day."
         actions={
           <>
             <Link href="/my-calendar" className={buttonVariants({ variant: "outline" })}>
@@ -101,6 +138,15 @@ export default async function SchedulePage({ searchParams }: { searchParams: Pro
           events={events}
           teams={people.teams.map((t) => ({ id: t.id, name: t.name }))}
           team={team}
+          engineers={engineers}
+          users={people.users.map((u) => ({
+            id: u.id,
+            full_name: u.full_name,
+            role: u.role,
+            team_id: u.team_id,
+          }))}
+          engineer={engineer}
+          byEngineer={byEngineer}
         />
         {isAdmin && people.teams.length > 0 && (
           <Card>

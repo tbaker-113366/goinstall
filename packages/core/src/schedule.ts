@@ -239,3 +239,58 @@ export function bookingLength(b: { startsAt: Date | string; endsAt: Date | strin
   const working = bookingDates(b.startsAt, b.endsAt).filter((d) => ![0, 6].includes(new Date(`${d}T00:00:00Z`).getUTCDay())).length || 1;
   return working >= 10 && working % 5 === 0 ? { value: working / 5, unit: "weeks" } : { value: working, unit: "days" };
 }
+
+/** Someone who can be put on jobs, for the Schedule's engineer rows. */
+export interface ScheduleEngineer {
+  id: string;
+  name: string;
+  teamId: string | null;
+}
+
+/** What the engineer grid needs from a booking. */
+export interface EngineerGridBooking {
+  id: string;
+  dates: readonly string[];
+  assignments: readonly { role: string; teamId: string | null; userId: string | null }[];
+}
+
+/** The people on a booking: those put on it by name, and the members of a team put on it. */
+export function bookingPeople(b: EngineerGridBooking, engineers: readonly ScheduleEngineer[]): { userId: string; direct: boolean }[] {
+  const out = new Map<string, boolean>();
+  for (const a of b.assignments) if (a.userId) out.set(a.userId, true);
+  for (const a of b.assignments)
+    if (a.teamId) for (const e of engineers) if (e.teamId === a.teamId && !out.has(e.id)) out.set(e.id, false);
+  return [...out].map(([userId, direct]) => ({ userId, direct }));
+}
+
+/**
+ * The Schedule by engineer: one row per engineer and a "not assigned" row
+ * (null id) for bookings with nobody on them, each with the bookings on each
+ * day shown. Engineers are listed by name, with anyone on a booking in view
+ * who isn't in the list (an office user put on a job) added.
+ */
+export function engineerGrid(
+  days: readonly string[],
+  bookings: readonly EngineerGridBooking[],
+  engineers: readonly ScheduleEngineer[],
+  extraNames: ReadonlyMap<string, string> = new Map(),
+): { id: string | null; name: string; cells: Record<string, string[]> }[] {
+  const shown = new Set(days);
+  const rows = new Map<string | null, { id: string | null; name: string; cells: Record<string, string[]> }>();
+  const row = (id: string | null, name: string) => {
+    if (!rows.has(id)) rows.set(id, { id, name, cells: Object.fromEntries(days.map((d) => [d, [] as string[]])) });
+    return rows.get(id)!;
+  };
+  for (const e of [...engineers].sort((a, b) => a.name.localeCompare(b.name))) row(e.id, e.name);
+  for (const b of bookings) {
+    const on = b.dates.filter((d) => shown.has(d));
+    if (!on.length) continue;
+    const people = bookingPeople(b, engineers);
+    const targets = people.length ? people.map((p) => row(p.userId, engineers.find((e) => e.id === p.userId)?.name ?? extraNames.get(p.userId) ?? "Someone")) : [row(null, "Not assigned")];
+    for (const r of targets) for (const d of on) r.cells[d]!.push(b.id);
+  }
+  // "Not assigned" last, and always there to drop a job back onto.
+  const unassigned = row(null, "Not assigned");
+  rows.delete(null);
+  return [...rows.values(), unassigned];
+}

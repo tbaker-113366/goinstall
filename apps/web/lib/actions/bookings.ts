@@ -408,3 +408,144 @@ export async function newProjectForBookingAction(
     return { project: { id: p.id, customer: c.name, address: [c.address_line1, c.town, c.postcode].filter(Boolean).join(", ") || null, products: d.products, length: null } };
   });
 }
+
+/**
+ * Schedule › Engineers: a booking dragged from one engineer's row and day to
+ * another. It moves by the days between the two cells, and the job passes
+ * from the first engineer to the second (the "Not assigned" row is null).
+ * Surveys and scaffold have one person, so the new one replaces them.
+ */
+export async function dragBookingToEngineerAction(
+  bookingId: string,
+  move: {
+    fromDate: string;
+    toDate: string;
+    fromUserId: string | null;
+    toUserId: string | null;
+  },
+): Promise<ActionResult> {
+  const ok =
+    uuid.safeParse(bookingId).success &&
+    z.iso.date().safeParse(move.fromDate).success &&
+    z.iso.date().safeParse(move.toDate).success &&
+    (move.fromUserId === null || uuid.safeParse(move.fromUserId).success) &&
+    (move.toUserId === null || uuid.safeParse(move.toUserId).success);
+  if (!ok) return { error: "Not found" };
+  const shift = Date.parse(`${move.toDate}T00:00:00Z`) - Date.parse(`${move.fromDate}T00:00:00Z`);
+  const changedPerson = move.fromUserId !== move.toUserId;
+  const done = await asUser(async (tx, session) => {
+    const b = await tx.selectFrom("bookings").select(["id", "type", "starts_at", "ends_at", "project_id"]).where("id", "=", bookingId).executeTakeFirst();
+    if (!b) return { error: "Booking not found" };
+    if (shift)
+      await tx
+        .updateTable("bookings")
+        .set({
+          starts_at: new Date(b.starts_at.getTime() + shift),
+          ends_at: new Date(b.ends_at.getTime() + shift),
+          customer_confirmed_at: null,
+        })
+        .where("id", "=", bookingId)
+        .execute();
+    if (changedPerson) {
+      if (move.toUserId) {
+        const u = await tx.selectFrom("users").select("id").where("id", "=", move.toUserId).where("is_active", "=", true).executeTakeFirst();
+        if (!u) return { error: "That person isn't active any more." };
+      }
+      if (b.type === "survey") {
+        await setAssignment(tx, bookingId, "surveyor", {
+          userId: move.toUserId,
+        });
+        if (b.project_id) await tx.updateTable("surveys").set({ surveyor_id: move.toUserId }).where("project_id", "=", b.project_id).execute();
+      } else if (b.type === "scaffold_up" || b.type === "scaffold_down")
+        await setAssignment(tx, bookingId, "scaffolder", {
+          userId: move.toUserId,
+        });
+      else {
+        // Take the job off the engineer it came from (if they were on it by name)…
+        if (move.fromUserId)
+          await tx.deleteFrom("booking_assignments").where("booking_id", "=", bookingId).where("role", "=", "engineer").where("user_id", "=", move.fromUserId).execute();
+        // …and put the new engineer on it.
+        if (move.toUserId) {
+          const already = await tx
+            .selectFrom("booking_assignments")
+            .select("id")
+            .where("booking_id", "=", bookingId)
+            .where("role", "=", "engineer")
+            .where("user_id", "=", move.toUserId)
+            .executeTakeFirst();
+          if (!already)
+            await tx
+              .insertInto("booking_assignments")
+              .values({
+                booking_id: bookingId,
+                role: "engineer",
+                user_id: move.toUserId,
+              })
+              .execute();
+        }
+      }
+    }
+    if (b.project_id) revalidatePath(`/projects/${b.project_id}`, "layout");
+    revalidatePath("/schedule");
+    return { companyId: session.companyId, actor: session.userId };
+  });
+  if ("error" in done) return { error: done.error };
+  syncCalendarsLater(done.companyId, bookingId);
+  await notifyBooking(done.companyId, bookingId, done.actor);
+  return {};
+}
+
+const peopleSchema = z.object({
+  team_id: optionalId,
+  electrician_id: optionalId,
+  surveyor_id: optionalId,
+  scaffolder_id: optionalId,
+});
+
+/** Calendar › booking › People: who's on the job (the keyboard alternative to dragging between engineers). */
+export async function saveBookingPeopleAction(bookingId: string, _: ActionResult, form: FormData): Promise<ActionResult> {
+  if (!uuid.safeParse(bookingId).success) return { error: "Booking not found" };
+  const parsed = peopleSchema.safeParse(Object.fromEntries(form));
+  if (!parsed.success) return { error: parsed.error.issues[0]?.message };
+  const engineers = z.array(z.uuid()).max(30).safeParse(form.getAll("engineer_ids").filter(Boolean));
+  if (!engineers.success) return { error: "Choose the engineers again." };
+  const d = parsed.data;
+  const done = await asUser(async (tx, session) => {
+    const b = await tx.selectFrom("bookings").select(["id", "type", "project_id"]).where("id", "=", bookingId).executeTakeFirst();
+    if (!b) return { error: "Booking not found" };
+    if (b.type === "survey") {
+      await setAssignment(tx, bookingId, "surveyor", { userId: d.surveyor_id });
+      if (b.project_id) await tx.updateTable("surveys").set({ surveyor_id: d.surveyor_id }).where("project_id", "=", b.project_id).execute();
+    } else if (b.type === "scaffold_up" || b.type === "scaffold_down")
+      await setAssignment(tx, bookingId, "scaffolder", {
+        userId: d.scaffolder_id,
+      });
+    else {
+      if (b.type === "install") {
+        await setAssignment(tx, bookingId, "team", { teamId: d.team_id });
+        await setAssignment(tx, bookingId, "electrician", {
+          userId: d.electrician_id,
+        });
+      }
+      await tx.deleteFrom("booking_assignments").where("booking_id", "=", bookingId).where("role", "=", "engineer").execute();
+      if (engineers.data.length)
+        await tx
+          .insertInto("booking_assignments")
+          .values(
+            [...new Set(engineers.data)].map((u) => ({
+              booking_id: bookingId,
+              role: "engineer",
+              user_id: u,
+            })),
+          )
+          .execute();
+    }
+    if (b.project_id) revalidatePath(`/projects/${b.project_id}`, "layout");
+    revalidatePath("/schedule");
+    return { companyId: session.companyId, actor: session.userId };
+  });
+  if ("error" in done) return { error: done.error };
+  syncCalendarsLater(done.companyId, bookingId);
+  await notifyBooking(done.companyId, bookingId, done.actor);
+  return { message: "People updated. They're told in the app." };
+}
