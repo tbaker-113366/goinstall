@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { autoAssignStrings, cableLength, cableTotals, checkStrings, drawnStrings, fillArea, movePanel, panelsInArea, planGeometry, polylineLength, sldModel, type PanelRect } from "./site-plan";
+import { autoAssignStrings, cableLength, extendPanels, cableTotals, checkStrings, drawnStrings, fillArea, movePanel, panelsInArea, planGeometry, polylineLength, sldModel, type PanelRect } from "./site-plan";
 import { evaluateSolarDesign } from "./solar-design";
 
 const roof = [
@@ -226,5 +226,34 @@ describe("planGeometry", () => {
     // The ridge runs north–south on the west side; the eaves face east.
     expect(g.roofs[0]!.outline).toEqual([{ x: 19, y: 12 }, { x: 19, y: 7 }, { x: 21, y: 7 }, { x: 21, y: 13 }]);
     expect(g.roofs[0]!.used).toBe(false);
+  });
+});
+
+describe("extendPanels", () => {
+  const roof = [
+    { x: 0, y: 0 },
+    { x: 10, y: 0 },
+    { x: 10, y: 6 },
+    { x: 0, y: 6 },
+  ];
+  const src = { x: 1, y: 1, w: 1, h: 1.7 };
+
+  it("adds copies in a line, lined up with the panel", () => {
+    const out = extendPanels(roof, src, { x: 4.6, y: 1.8 }, { setback: 0.3 });
+    expect(out.map((p) => p.x)).toEqual([2.02, 3.04, 4.06]);
+    expect(out.every((p) => p.y === 1 && p.w === 1 && p.h === 1.7)).toBe(true);
+  });
+
+  it("fills a block, leftwards and down too, skipping what doesn't fit", () => {
+    const start = { x: 5, y: 1, w: 1, h: 1.7 };
+    const out = extendPanels(roof, start, { x: 3.5, y: 4.5 }, { setback: 0.3, existing: [{ x: 4, y: 2.8, w: 1, h: 1.7 }] });
+    // Two columns to the left, one row down: a 3 × 2 block minus the source and the clash.
+    expect(out).toHaveLength(4);
+    expect(out.some((p) => p.x === 2.96 && p.y === 2.72)).toBe(true);
+    expect(out.some((p) => p.x === 3.98 && p.y === 2.72)).toBe(false);
+  });
+
+  it("adds nothing when the drag stays on the panel", () => {
+    expect(extendPanels(roof, src, { x: 1.4, y: 1.9 }, { setback: 0.3 })).toEqual([]);
   });
 });

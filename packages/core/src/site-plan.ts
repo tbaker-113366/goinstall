@@ -173,6 +173,38 @@ export function movePanel(
   return moved;
 }
 
+/**
+ * Drag out from a placed panel to add copies of it on its own grid (same
+ * size, rows and columns lined up with it, 2 cm apart), covering the block
+ * from the panel to where the drag ends. Copies that would leave the roof's
+ * setback, hit an obstruction or overlap another panel are skipped.
+ */
+export function extendPanels(
+  roof: readonly Point[],
+  source: PanelRect,
+  to: Point,
+  opts: { setback: number; gap?: number; obstructions?: readonly Obstruction[]; existing?: readonly Obstruction[] },
+): { x: number; y: number; w: number; h: number }[] {
+  const gap = opts.gap ?? 0.02;
+  const sx = source.w + gap;
+  const sy = source.h + gap;
+  // Whole steps from the source panel to the copy under the pointer.
+  const cx = Math.round((to.x - (source.x + source.w / 2)) / sx);
+  const cy = Math.round((to.y - (source.y + source.h / 2)) / sy);
+  const placed: { x: number; y: number; w: number; h: number }[] = [];
+  for (let r = Math.min(0, cy); r <= Math.max(0, cy); r++) {
+    for (let c = Math.min(0, cx); c <= Math.max(0, cx); c++) {
+      if (r === 0 && c === 0) continue;
+      const rect = { x: Math.round((source.x + c * sx) * 1000) / 1000, y: Math.round((source.y + r * sy) * 1000) / 1000, w: source.w, h: source.h };
+      if (!rectFits(rect, roof, opts.setback)) continue;
+      if (opts.obstructions?.some((o) => overlaps(rect, o, opts.setback))) continue;
+      if (opts.existing?.some((o) => overlaps(rect, o, 0))) continue;
+      placed.push(rect);
+    }
+  }
+  return placed;
+}
+
 /** Indexes of panels whose centre lies inside the dragged rectangle. */
 export function panelsInArea(panels: readonly PanelRect[], area: { from: Point; to: Point }): number[] {
   const box = [

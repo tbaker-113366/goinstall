@@ -107,6 +107,11 @@ design rules: never invent rule values).
   zoom as far. New designs start with no roof faces (the business asked):
   Google's outlines are a button under Roof faces, and "Remove all roof faces"
   clears them.
+  Panels: drag a box on a roof (or Shift/Ctrl-click) to select several, then
+  Delete / Remove or "Put on string"; with the Panels tool, press on a panel
+  and drag to add copies in a line or block. Trackpad scrolling pans the
+  photo, the mouse wheel and pinch zoom on the pointer; right/middle-drag or
+  Space-drag pans with any tool.
 
 ## Environments
 

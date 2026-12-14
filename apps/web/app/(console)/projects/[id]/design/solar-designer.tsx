@@ -22,6 +22,7 @@ import {
   drawnStrings,
   EMPTY_MARKUP,
   evaluateSolarDesign,
+  extendPanels,
   fillArea,
   movePanel,
   formatPence,
@@ -65,6 +66,7 @@ import {
   Sparkles,
   Spline,
   Triangle,
+  X,
   Zap,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -90,6 +92,7 @@ import { AerialTiles } from "./aerial-tiles";
 import { CABLE_COLOURS, MARKER_COLOURS, stringColour } from "./plan-style";
 
 type Segment = SolarDesignPayload["segments"][number];
+type PanelRef = { seg: string; i: number };
 type Tool =
   | "select"
   | "panels"
@@ -251,10 +254,14 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const [selectedSeg, setSelectedSeg] = useState<string | null>(
     props.initial.segments.find((s) => s.used)?.id ?? null,
   );
-  const [selectedPanel, setSelectedPanel] = useState<{
-    seg: string;
-    i: number;
-  } | null>(null);
+  // Selected panels: one (to move, rotate) or many (to remove, or put on a string).
+  const [picked, setPicked] = useState<PanelRef[]>([]);
+  const selectedPanel = picked.length === 1 ? picked[0]! : null;
+  const setSelectedPanel = (p: PanelRef | null) => setPicked(p ? [p] : []);
+  const pickedKeys = useMemo(
+    () => new Set(picked.map((p) => `${p.seg}:${p.i}`)),
+    [picked],
+  );
   // Drag-and-drop of one placed panel (Select tool).
   const [panelMove, setPanelMove] = useState<{
     seg: string;
@@ -269,10 +276,13 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const [markerKind, setMarkerKind] = useState<MarkerKind>("meter_box");
   // In-progress gestures: a drag on a roof or the plan, and a cable being drawn.
   const [drag, setDrag] = useState<{
-    kind: "fill" | "wire" | "measure";
+    kind: "fill" | "wire" | "measure" | "pick" | "extend";
     seg?: string;
     from: Point;
     to: Point;
+    /** extend: the panel being copied; pick: add to the current selection. */
+    source?: number;
+    add?: boolean;
   } | null>(null);
   const [draft, setDraft] = useState<Point[] | null>(null);
   const [hover, setHover] = useState<Point | null>(null);
@@ -302,6 +312,8 @@ export function SolarDesigner(props: SolarDesignerProps) {
     cy: number;
     k: number;
   } | null>(null);
+  /** Space held: dragging anywhere pans, as in drawing apps. */
+  const spaceDown = useRef(false);
   /** Corners clicked so far while drawing a roof (plan metres). */
   const [roofDraft, setRoofDraft] = useState<Point[] | null>(null);
   const [cornerMove, setCornerMove] = useState<{
@@ -558,18 +570,42 @@ export function SolarDesigner(props: SolarDesignerProps) {
     const local = toLocal(e.currentTarget, e.clientX, e.clientY);
     if (!local) return;
     setSelectedSeg(s.id);
-    if (tool === "panels" || tool === "strings") {
+    if (e.button !== 0) return;
+    if (tool === "select") {
+      // Drag a box across the roof to select panels (Shift or Ctrl adds to the selection).
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      dragEl.current = e.currentTarget;
+      setDrag({
+        kind: "pick",
+        seg: s.id,
+        from: local,
+        to: local,
+        add: e.shiftKey || e.ctrlKey || e.metaKey,
+      });
+    } else if (tool === "panels" || tool === "strings") {
       if (tool === "panels" && !panelSize) {
         if (!panel) setPickPanel(true);
         return flash(noPanelMessage());
       }
       e.currentTarget.setPointerCapture?.(e.pointerId);
       dragEl.current = e.currentTarget;
+      // Pressing on a placed panel and dragging adds copies of it in a line or block.
+      const on =
+        tool === "panels"
+          ? s.panels.findIndex(
+              (p) =>
+                local.x >= p.x &&
+                local.x <= p.x + p.w &&
+                local.y >= p.y &&
+                local.y <= p.y + p.h,
+            )
+          : -1;
       setDrag({
-        kind: tool === "panels" ? "fill" : "wire",
+        kind: tool === "strings" ? "wire" : on >= 0 ? "extend" : "fill",
         seg: s.id,
         from: local,
         to: local,
+        source: on >= 0 ? on : undefined,
       });
     } else if (tool === "obstruction") {
       const o = {
@@ -608,6 +644,38 @@ export function SolarDesigner(props: SolarDesignerProps) {
     if (!d || d.seg !== s.id) return;
     const click =
       Math.abs(d.to.x - d.from.x) < 0.25 && Math.abs(d.to.y - d.from.y) < 0.25;
+    if (d.kind === "pick") {
+      const hit = click
+        ? []
+        : panelsInArea(s.panels, d).map((i) => ({ seg: s.id, i }));
+      if (!d.add) return setPicked(hit);
+      const have = new Set(picked.map((p) => `${p.seg}:${p.i}`));
+      return setPicked([
+        ...picked,
+        ...hit.filter((p) => !have.has(`${p.seg}:${p.i}`)),
+      ]);
+    }
+    if (d.kind === "extend") {
+      const src = d.source != null ? s.panels[d.source] : undefined;
+      if (click || !src) return;
+      const placed = extendPanels(polygonOf(s), src, d.to, {
+        setback: setback ?? 0,
+        obstructions: s.obstructions,
+        existing: s.panels,
+      });
+      if (!placed.length)
+        return flash(
+          "No room for more panels there (edge setback, other panels or obstructions).",
+        );
+      updateSeg(s.id, (x) => ({
+        ...x,
+        panels: [...x.panels, ...placed],
+        used: true,
+      }));
+      return flash(
+        `${placed.length} panel${placed.length === 1 ? "" : "s"} added to ${s.label.split(" · ")[0]}.`,
+      );
+    }
     if (d.kind === "fill" && panelSize) {
       if (click) {
         const w = s.landscape ? panelSize.height : panelSize.width;
@@ -862,7 +930,26 @@ export function SolarDesigner(props: SolarDesignerProps) {
         e.target instanceof HTMLTextAreaElement
       )
         return;
+      if (e.key === " ") {
+        spaceDown.current = true;
+        if (
+          e.target === document.body ||
+          svgRef.current?.contains(e.target as Node)
+        )
+          e.preventDefault();
+        return;
+      }
+      if (
+        (e.key === "Delete" || e.key === "Backspace") &&
+        picked.length &&
+        !roofDraft &&
+        !draft
+      ) {
+        e.preventDefault();
+        return removePicked();
+      }
       if (e.key === "Escape") {
+        setPicked([]);
         if (draft) setDraft(null);
         else if (roofDraft) setRoofDraft(null);
         else if (tool !== "select") chooseTool("select");
@@ -888,9 +975,57 @@ export function SolarDesigner(props: SolarDesignerProps) {
         tryMove(selectedPanel.seg, selectedPanel.i, by);
       }
     }
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === " ") spaceDown.current = false;
+    };
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onKeyUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onKeyUp);
+    };
   });
+
+  /** Take every selected panel off the roofs. */
+  function removePicked() {
+    const n = picked.length;
+    setSegments((all) =>
+      all.map((x) =>
+        picked.some((p) => p.seg === x.id)
+          ? {
+              ...x,
+              panels: x.panels.filter(
+                (_, j) => !pickedKeys.has(`${x.id}:${j}`),
+              ),
+            }
+          : x,
+      ),
+    );
+    setPicked([]);
+    flash(`${n} panel${n === 1 ? "" : "s"} removed.`);
+  }
+
+  /** Put the selected panels on a string (null: take them off their string). */
+  function stringPicked(n: number | null) {
+    setSegments((all) =>
+      all.map((x) =>
+        picked.some((p) => p.seg === x.id)
+          ? {
+              ...x,
+              panels: x.panels.map((q, j) =>
+                pickedKeys.has(`${x.id}:${j}`) ? { ...q, s: n } : q,
+              ),
+            }
+          : x,
+      ),
+    );
+    if (n) setActiveString(n);
+    flash(
+      n
+        ? `${picked.length} panel${picked.length === 1 ? "" : "s"} on string ${n}.`
+        : `${picked.length} panel${picked.length === 1 ? "" : "s"} taken off their string.`,
+    );
+  }
 
   function moveMarker(id: string, p: Point) {
     setMarkup((m) => ({
@@ -1035,19 +1170,65 @@ export function SolarDesigner(props: SolarDesignerProps) {
   );
   const can3d = Boolean(props.mapsBrowserKey && position);
   const [view3d, setView3d] = useState(false);
-  // Scroll to zoom the static plan (a non-passive listener, so the page doesn't scroll too).
+  function beginPan(e: React.PointerEvent<Element>) {
+    const svg = svgRef.current;
+    if (!svg) return;
+    const box = svg.getBoundingClientRect();
+    svg.setPointerCapture?.(e.pointerId);
+    panStart.current = {
+      x: e.clientX,
+      y: e.clientY,
+      cx: pan.x,
+      cy: pan.y,
+      k: vs / Math.min(box.width, box.height),
+    };
+  }
+  // The wheel handler reads the current view through a ref (it's attached once).
+  const viewRef = useRef({
+    zoom: 1,
+    pan: { x: 0, y: 0 },
+    size: 30,
+    cx: 0,
+    cy: 0,
+  });
+  // Mouse wheel and pinch zoom in on the spot under the pointer; two-finger
+  // trackpad scrolling moves the photo. A non-passive listener, so the page
+  // doesn't scroll as well.
   useEffect(() => {
     const el = svgRef.current;
     if (useMap || !el) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      setZoom((z) =>
-        Math.max(0.5, Math.min(MAX_ZOOM, z * (e.deltaY < 0 ? 1.15 : 1 / 1.15))),
-      );
+      const box = el.getBoundingClientRect();
+      const v = viewRef.current;
+      const k = v.size / v.zoom / Math.min(box.width, box.height);
+      const wheel =
+        e.deltaMode !== 0 ||
+        (e.deltaX === 0 &&
+          Math.abs(e.deltaY) >= 50 &&
+          Number.isInteger(e.deltaY));
+      if (!e.ctrlKey && !wheel) {
+        setPan({ x: v.pan.x + e.deltaX * k, y: v.pan.y + e.deltaY * k });
+        return;
+      }
+      const factor = e.ctrlKey
+        ? Math.exp(-e.deltaY * 0.01)
+        : e.deltaY < 0
+          ? 1.2
+          : 1 / 1.2;
+      const z = Math.max(0.5, Math.min(MAX_ZOOM, v.zoom * factor));
+      // Keep the plan point under the pointer where it is.
+      const mx = e.clientX - box.left - box.width / 2;
+      const my = e.clientY - box.top - box.height / 2;
+      const k2 = v.size / z / Math.min(box.width, box.height);
+      const px = v.cx + v.pan.x + mx * k;
+      const py = v.cy + v.pan.y + my * k;
+      setZoom(z);
+      setPan({ x: px - mx * k2 - v.cx, y: py - my * k2 - v.cy });
     };
     el.addEventListener("wheel", onWheel, { passive: false });
     return () => el.removeEventListener("wheel", onWheel);
-  }, [useMap, full]);
+  }, [useMap, full, view3d]);
   // View for the static image: the aerial tile, or the area around the roofs on a plain grid.
   const view = useMemo(() => {
     if (aerial) return { cx: 0, cy: 0, size: aerial.widthM };
@@ -1073,6 +1254,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const vs = view.size / zoom;
   const cx = view.cx + pan.x;
   const cy = view.cy + pan.y;
+  viewRef.current = { zoom, pan, size: view.size, cx: view.cx, cy: view.cy };
   const cover = useMap
     ? { x: -PLAN_EXTENT_M, y: -PLAN_EXTENT_M, size: PLAN_EXTENT_M * 2 }
     : { x: cx - view.size * 2, y: cy - view.size * 2, size: view.size * 4 };
@@ -1091,6 +1273,17 @@ export function SolarDesigner(props: SolarDesignerProps) {
     tool === "panels" || tool === "strings" || tool === "obstruction";
   const maxString = Math.max(0, ...wired.strings.map((s) => s.n));
   const fillPreview = useMemo(() => {
+    if (drag?.kind === "extend") {
+      const s = segments.find((x) => x.id === drag.seg);
+      const src = s && drag.source != null ? s.panels[drag.source] : undefined;
+      return s && src
+        ? extendPanels(polygonOf(s), src, drag.to, {
+            setback: setback ?? 0,
+            obstructions: s.obstructions,
+            existing: s.panels,
+          })
+        : null;
+    }
     if (drag?.kind !== "fill" || !panelSize) return null;
     const s = segments.find((x) => x.id === drag.seg);
     return s
@@ -1126,7 +1319,8 @@ export function SolarDesigner(props: SolarDesignerProps) {
     { key: "mark", label: "Mark", icon: MapPin },
   ];
   const hint: Partial<Record<Tool, string>> = {
-    panels: "Click a roof to place a panel, or drag across it to fill an area.",
+    panels:
+      "Click a roof to place a panel, drag across it to fill an area, or press on a panel and drag to add copies in a line or block.",
     strings:
       "Click panels, or drag across them, to put them on the chosen string. Click a panel again to take it off.",
     obstruction: "Click a roof to add an obstruction.",
@@ -1146,34 +1340,13 @@ export function SolarDesigner(props: SolarDesignerProps) {
         height={cover.size}
         fill={useMap ? "transparent" : "#dce5d2"}
         pointerEvents={useMap ? "none" : "visiblePainted"}
-        style={
-          !useMap && tool === "select"
-            ? { cursor: panStart.current ? "grabbing" : "grab" }
-            : undefined
-        }
+        style={!useMap ? { cursor: "grab" } : undefined}
         onPointerDown={(e) => {
-          if (useMap || tool !== "select" || !svgRef.current) return;
-          const box = svgRef.current.getBoundingClientRect();
-          e.currentTarget.setPointerCapture?.(e.pointerId);
-          panStart.current = {
-            x: e.clientX,
-            y: e.clientY,
-            cx: pan.x,
-            cy: pan.y,
-            k: vs / Math.min(box.width, box.height),
-          };
-          setSelectedPanel(null);
+          // Drag the background to move the photo (drawing tools have their own layer on top).
+          if (useMap) return;
+          if (!(e.shiftKey || e.ctrlKey || e.metaKey)) setPicked([]);
+          beginPan(e);
         }}
-        onPointerMove={(e) => {
-          const st = panStart.current;
-          if (st)
-            setPan({
-              x: st.cx - (e.clientX - st.x) * st.k,
-              y: st.cy - (e.clientY - st.y) * st.k,
-            });
-        }}
-        onPointerUp={() => (panStart.current = null)}
-        onPointerCancel={() => (panStart.current = null)}
       />
       {!useMap &&
         (aerial ? (
@@ -1270,7 +1443,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
               />
             ))}
             {s.panels.map((p, i) => {
-              const on = selectedPanel?.seg === s.id && selectedPanel.i === i;
+              const on = pickedKeys.has(`${s.id}:${i}`);
               const dragging = panelMove?.seg === s.id && panelMove.i === i;
               const by = dragging
                 ? {
@@ -1311,7 +1484,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
                         : undefined
                     }
                     onPointerDown={(e) => {
-                      if (tool !== "select") return;
+                      if (tool !== "select" || e.button !== 0) return;
                       e.stopPropagation();
                       const at = toLocal(e.currentTarget, e.clientX, e.clientY);
                       if (!at) return;
@@ -1324,16 +1497,27 @@ export function SolarDesigner(props: SolarDesignerProps) {
                       const at = toLocal(e.currentTarget, e.clientX, e.clientY);
                       if (at) setPanelMove({ ...panelMove, to: at });
                     }}
-                    onPointerUp={() => {
+                    onPointerUp={(e) => {
                       if (!dragging) return;
                       setPanelMove(null);
                       const d = {
                         dx: panelMove.to.x - panelMove.from.x,
                         dy: panelMove.to.y - panelMove.from.y,
                       };
-                      // Barely moved: a click, which selects (or deselects) the panel.
-                      if (Math.hypot(d.dx, d.dy) < 0.15)
-                        return setSelectedPanel(on ? null : { seg: s.id, i });
+                      // Barely moved: a click, which selects the panel (Shift or Ctrl: adds or removes it).
+                      if (Math.hypot(d.dx, d.dy) < 0.15) {
+                        if (e.shiftKey || e.ctrlKey || e.metaKey)
+                          return setPicked((all) =>
+                            on
+                              ? all.filter(
+                                  (p) => !(p.seg === s.id && p.i === i),
+                                )
+                              : [...all, { seg: s.id, i }],
+                          );
+                        return setSelectedPanel(
+                          on && picked.length === 1 ? null : { seg: s.id, i },
+                        );
+                      }
                       tryMove(s.id, i, d);
                       setSelectedPanel({ seg: s.id, i });
                     }}
@@ -1404,25 +1588,32 @@ export function SolarDesigner(props: SolarDesignerProps) {
                     pointerEvents="none"
                   />
                 ))}
-                <rect
-                  x={Math.min(drag.from.x, drag.to.x)}
-                  y={Math.min(drag.from.y, drag.to.y)}
-                  width={Math.abs(drag.to.x - drag.from.x)}
-                  height={Math.abs(drag.to.y - drag.from.y)}
-                  fill={
-                    drag.kind === "wire"
-                      ? `${stringColour(activeString)}33`
-                      : "rgba(255,255,255,0.12)"
-                  }
-                  stroke={
-                    drag.kind === "wire"
-                      ? stringColour(activeString)
-                      : "#ffffff"
-                  }
-                  strokeWidth={0.06}
-                  strokeDasharray="0.25 0.15"
-                  pointerEvents="none"
-                />
+                {drag.kind !== "extend" && (
+                  <rect
+                    x={Math.min(drag.from.x, drag.to.x)}
+                    y={Math.min(drag.from.y, drag.to.y)}
+                    width={Math.abs(drag.to.x - drag.from.x)}
+                    height={Math.abs(drag.to.y - drag.from.y)}
+                    fill={
+                      drag.kind === "wire"
+                        ? `${stringColour(activeString)}33`
+                        : drag.kind === "pick"
+                          ? "rgba(46,144,250,0.15)"
+                          : "rgba(255,255,255,0.12)"
+                    }
+                    stroke={
+                      drag.kind === "wire"
+                        ? stringColour(activeString)
+                        : drag.kind === "pick"
+                          ? "#2E90FA"
+                          : "#ffffff"
+                    }
+                    strokeWidth={0.06}
+                    strokeDasharray="0.25 0.15"
+                    pointerEvents="none"
+                    data-testid={drag.kind === "pick" ? "pick-box" : undefined}
+                  />
+                )}
               </>
             )}
           </g>
@@ -1864,6 +2055,25 @@ export function SolarDesigner(props: SolarDesignerProps) {
               )}
               role="img"
               aria-label={planLabel}
+              onPointerDownCapture={(e) => {
+                // Right or middle button, or Space held: pan from anywhere, whatever the tool.
+                if (e.button === 1 || e.button === 2 || spaceDown.current) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  beginPan(e);
+                }
+              }}
+              onPointerMove={(e) => {
+                const st = panStart.current;
+                if (st)
+                  setPan({
+                    x: st.cx - (e.clientX - st.x) * st.k,
+                    y: st.cy - (e.clientY - st.y) * st.k,
+                  });
+              }}
+              onPointerUp={() => (panStart.current = null)}
+              onPointerCancel={() => (panStart.current = null)}
+              onContextMenu={(e) => e.preventDefault()}
             >
               {plan}
             </svg>
@@ -2208,55 +2418,88 @@ export function SolarDesigner(props: SolarDesignerProps) {
               </button>
             </div>
           )}
-          {selectedPanel && (
-            <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-white">
-              1 panel selected
-              <span className="font-normal text-white/70 max-sm:hidden">
-                Drag or use the arrow keys to move
+          {picked.length > 0 && (
+            <div
+              className="absolute bottom-4 left-1/2 z-20 flex max-w-[calc(100%-180px)] -translate-x-1/2 flex-wrap items-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-white"
+              data-testid="selection-bar"
+            >
+              {picked.length} panel{picked.length === 1 ? "" : "s"} selected
+              <span className="font-normal text-white/70 max-md:hidden">
+                {selectedPanel
+                  ? "Drag or use the arrow keys to move"
+                  : "Delete removes them"}
               </span>
+              {selectedPanel && (
+                <button
+                  type="button"
+                  className="rounded-md bg-white/15 px-3 py-1.5"
+                  onClick={() => {
+                    const s = segments.find((x) => x.id === selectedPanel.seg)!;
+                    const p = s.panels[selectedPanel.i]!;
+                    const r = { ...p, w: p.h, h: p.w };
+                    const others = s.panels.filter(
+                      (_, j) => j !== selectedPanel.i,
+                    );
+                    if (
+                      !rectFits(r, polygonOf(s), setback ?? 0) ||
+                      [...others, ...s.obstructions].some(
+                        (o) =>
+                          r.x < o.x + o.w &&
+                          r.x + r.w > o.x &&
+                          r.y < o.y + o.h &&
+                          r.y + r.h > o.y,
+                      )
+                    )
+                      return flash("No room to rotate that panel.");
+                    updateSeg(s.id, (x) => ({
+                      ...x,
+                      panels: x.panels.map((q, j) =>
+                        j === selectedPanel.i ? r : q,
+                      ),
+                    }));
+                  }}
+                >
+                  Rotate
+                </button>
+              )}
+              <label className="inline-flex items-center gap-1.5">
+                <span className="sr-only">Put selected panels on a string</span>
+                <select
+                  value=""
+                  onChange={(e) => {
+                    const v = e.target.value;
+                    if (v) stringPicked(v === "none" ? null : Number(v));
+                  }}
+                  className="h-8 rounded-md bg-white/15 px-2 text-sm font-semibold text-white [&>option]:text-foreground"
+                >
+                  <option value="">Put on string…</option>
+                  {Array.from({ length: maxString }, (_, i) => i + 1).map(
+                    (n) => (
+                      <option key={n} value={n}>
+                        String {n}
+                      </option>
+                    ),
+                  )}
+                  <option value={maxString + 1}>
+                    New string ({maxString + 1})
+                  </option>
+                  <option value="none">No string</option>
+                </select>
+              </label>
               <button
                 type="button"
                 className="rounded-md bg-white/15 px-3 py-1.5"
-                onClick={() => {
-                  const s = segments.find((x) => x.id === selectedPanel.seg)!;
-                  const p = s.panels[selectedPanel.i]!;
-                  const r = { ...p, w: p.h, h: p.w };
-                  const others = s.panels.filter(
-                    (_, j) => j !== selectedPanel.i,
-                  );
-                  if (
-                    !rectFits(r, polygonOf(s), setback ?? 0) ||
-                    [...others, ...s.obstructions].some(
-                      (o) =>
-                        r.x < o.x + o.w &&
-                        r.x + r.w > o.x &&
-                        r.y < o.y + o.h &&
-                        r.y + r.h > o.y,
-                    )
-                  )
-                    return flash("No room to rotate that panel.");
-                  updateSeg(s.id, (x) => ({
-                    ...x,
-                    panels: x.panels.map((q, j) =>
-                      j === selectedPanel.i ? r : q,
-                    ),
-                  }));
-                }}
+                onClick={removePicked}
               >
-                Rotate
+                Remove
               </button>
               <button
                 type="button"
-                className="rounded-md bg-white/15 px-3 py-1.5"
-                onClick={() => {
-                  updateSeg(selectedPanel.seg, (x) => ({
-                    ...x,
-                    panels: x.panels.filter((_, j) => j !== selectedPanel.i),
-                  }));
-                  setSelectedPanel(null);
-                }}
+                aria-label="Clear selection"
+                className="rounded-md px-2 py-1.5 text-white/70 hover:text-white"
+                onClick={() => setPicked([])}
               >
-                Remove
+                <X className="size-4" aria-hidden />
               </button>
             </div>
           )}

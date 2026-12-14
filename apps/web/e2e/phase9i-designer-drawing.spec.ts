@@ -45,6 +45,56 @@ test("draw an odd-shaped roof, reshape it, pick a panel and go full screen", asy
   const photo = await page.request.get((await page.getByTestId("site-photo").getAttribute("href"))!);
   expect(photo.headers()["content-type"]).toBe("image/jpeg");
 
+  // Two-finger (trackpad) scrolling moves the photo; the mouse wheel zooms.
+  const svg = page.getByRole("img", { name: /Roof plan/ });
+  const vb = async () => (await svg.getAttribute("viewBox"))!.split(" ").map(Number);
+  const start = await vb();
+  const mid = await planPoint(page, 0, 6);
+  await page.mouse.move(mid.x, mid.y);
+  await page.mouse.wheel(30, 12);
+  await expect.poll(async () => (await vb())[0]).toBeGreaterThan(start[0]!);
+  expect((await vb())[2]).toBeCloseTo(start[2]!);
+  await page.mouse.wheel(0, -100);
+  await expect.poll(async () => (await vb())[2]).toBeLessThan(start[2]!);
+  await page.mouse.wheel(0, 100);
+  await expect.poll(async () => (await vb())[2]).toBeCloseTo(start[2]!);
+  await page.mouse.wheel(-30, -12);
+  await expect.poll(async () => (await vb())[0]).toBeCloseTo(start[0]!, 1);
+
+  // Select every panel on Roof A by dragging a box from a roof corner, and wire them.
+  const from = await planPoint(page, -3.2, -1.9);
+  const to = await planPoint(page, 3.85, 1.95);
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(to.x, to.y, { steps: 8 });
+  await expect(page.getByTestId("pick-box")).toBeAttached();
+  await page.mouse.up();
+  const bar = page.getByTestId("selection-bar");
+  await expect(bar).toContainText("12 panels selected");
+  await bar.getByLabel("Put selected panels on a string").selectOption({ label: "String 1" });
+  await expect(page.getByRole("status").filter({ hasText: "12 panels on string 1." })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(bar).toHaveCount(0);
+
+  // Click one panel, Shift-click another, and delete both.
+  const panelRect = (n: number) => page.locator("svg rect").filter({ has: page.locator("title", { hasText: new RegExp(`^Roof A.* panel ${n}(,|$)`) }) });
+  await panelRect(12).click();
+  await panelRect(11).click({ modifiers: ["Shift"] });
+  await expect(bar).toContainText("2 panels selected");
+  await page.keyboard.press("Delete");
+  await expect(page.getByRole("status").filter({ hasText: "2 panels removed." })).toBeVisible();
+  await expect(page.getByRole("button", { name: /Roof A · south · 35° · 10 panels/ })).toBeVisible();
+
+  // Panels tool: press on a panel and drag out to add copies of it.
+  await page.getByRole("toolbar", { name: "Design tools" }).getByRole("button", { name: "Panels", exact: true }).click();
+  const first = (await panelRect(1).boundingBox())!;
+  await page.mouse.move(first.x + first.width / 2, first.y + first.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(to.x - 5, to.y - 5, { steps: 10 });
+  await page.mouse.up();
+  await expect(page.getByRole("status").filter({ hasText: /2 panels added to Roof A/ })).toBeVisible();
+  await page.getByRole("toolbar", { name: "Design tools" }).getByRole("button", { name: "Select" }).click();
+
   // A five-cornered roof to the east, gutter along the bottom (south) edge.
   const tools = page.getByRole("toolbar", { name: "Design tools" });
   await tools.getByRole("button", { name: "Draw roof" }).click();
