@@ -47,13 +47,14 @@ import {
   AlertTriangle,
   Cable,
   Check,
-  ChevronDown,
-  ChevronUp,
   Download,
   Grid2x2,
   Images,
   MapPin,
   Box,
+  Sun,
+  CloudSun,
+  Map as MapIcon,
   Maximize2,
   Minimize2,
   Minus,
@@ -81,6 +82,7 @@ import { SitePlanCard, StringsCard, type PlanItem } from "./designer-cards";
 import { PanelPicker } from "./panel-picker";
 import { PLAN_EXTENT_M, PlanMap } from "./plan-map";
 import { View3D } from "./view-3d";
+import { AerialTiles } from "./aerial-tiles";
 import { CABLE_COLOURS, MARKER_COLOURS, stringColour } from "./plan-style";
 
 type Segment = SolarDesignPayload["segments"][number];
@@ -249,7 +251,6 @@ export function SolarDesigner(props: SolarDesignerProps) {
     from: Point;
     to: Point;
   } | null>(null);
-  const [roofsOpen, setRoofsOpen] = useState(true);
   const [selectedItem, setSelectedItem] = useState<PlanItem>(null);
   const [tool, setTool] = useState<Tool>("select");
   const [activeString, setActiveString] = useState(1);
@@ -1000,7 +1001,12 @@ export function SolarDesigner(props: SolarDesignerProps) {
     return c.toDataURL();
   }, [sunGrid, sunOn]);
 
-  const useMap = Boolean(props.mapsBrowserKey && position && !mapError);
+  // The photo canvas zooms much further than Google's live map, so it's the
+  // default; the live map is there to look around (or when there's no photo).
+  const [liveMap, setLiveMap] = useState(!props.aerial);
+  const useMap = Boolean(
+    liveMap && props.mapsBrowserKey && position && !mapError,
+  );
   const can3d = Boolean(props.mapsBrowserKey && position);
   const [view3d, setView3d] = useState(false);
   // Scroll to zoom the static plan (a non-passive listener, so the page doesn't scroll too).
@@ -1074,13 +1080,20 @@ export function SolarDesigner(props: SolarDesignerProps) {
   const tools: {
     key: Tool | "autofill";
     label: string;
+    /** Shorter label under the icon on the tool rail. */
+    short?: string;
     icon: typeof MousePointer2;
   }[] = [
     { key: "select", label: "Select", icon: MousePointer2 },
-    { key: "autofill", label: "Fill panels", icon: Zap },
+    { key: "autofill", label: "Fill panels", short: "Fill", icon: Zap },
     { key: "panels", label: "Panels", icon: Grid2x2 },
     { key: "strings", label: "Strings", icon: Spline },
-    { key: "obstruction", label: "Obstruction", icon: OctagonX },
+    {
+      key: "obstruction",
+      label: "Obstruction",
+      short: "Obstacle",
+      icon: OctagonX,
+    },
     { key: "draw", label: "Draw roof", icon: Triangle },
     { key: "measure", label: "Measure", icon: Ruler },
     { key: "cable", label: "Cable", icon: Cable },
@@ -1138,14 +1151,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
       />
       {!useMap &&
         (aerial ? (
-          <image
-            href={aerial.url}
-            x={-aerial.widthM / 2}
-            y={-aerial.widthM / 2}
-            width={aerial.widthM}
-            height={aerial.widthM}
-            pointerEvents="none"
-          />
+          <AerialTiles url={aerial.url} widthM={aerial.widthM} />
         ) : (
           <g opacity={0.35} pointerEvents="none">
             {Array.from({ length: 41 }, (_, i) => i - 20).map((i) => (
@@ -1738,363 +1744,61 @@ export function SolarDesigner(props: SolarDesignerProps) {
   );
   const planLabel = `Roof plan with ${totalPanels} panels, ${markup.markers.length} markers and ${markup.cables.length} cables`;
 
+  const railBtn = (active?: boolean) =>
+    cn(
+      "flex w-[60px] flex-col items-center gap-0.5 rounded-lg px-1 py-1.5 text-[11px] leading-tight font-semibold text-ink-2 hover:bg-muted",
+      active && "bg-accent-tint text-accent-strong hover:bg-accent-tint",
+    );
+  const canvasClass = full
+    ? "relative min-h-[420px] flex-1 bg-[#dce5d2]"
+    : "relative h-[calc(100dvh-320px)] min-h-[560px] bg-[#dce5d2]";
+
   return (
     <div
       className={
         full
-          ? "fixed inset-0 z-50 grid items-start gap-4 overflow-auto bg-surface-subtle p-3 xl:grid-cols-[1fr_360px]"
-          : "grid items-start gap-6 xl:grid-cols-[1fr_380px]"
+          ? "fixed inset-0 z-50 grid gap-3 bg-surface-subtle p-3 lg:grid-cols-[1fr_380px]"
+          : "grid items-start gap-5 lg:grid-cols-[1fr_360px]"
       }
     >
       <section
         aria-label="Roof layout"
-        className="flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card"
-      >
-        {full && (
-          <div
-            className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b px-4 py-2.5 text-sm"
-            data-testid="designer-summary"
-          >
-            <span className="font-bold">Solar design</span>
-            <span>
-              <span className="font-semibold">{totalPanels}</span> panels
-            </span>
-            <span>
-              <span className="font-semibold">{kWp.toFixed(2)}</span> kWp
-            </span>
-            <span>
-              <span className="font-semibold">
-                {result.annualKwh
-                  ? result.annualKwh.toLocaleString("en-GB")
-                  : "–"}
-              </span>{" "}
-              kWh a year
-            </span>
-            <span className="text-ink-3">{savedLabel}</span>
-          </div>
+        className={cn(
+          "flex min-w-0 flex-col overflow-hidden rounded-lg border bg-card",
+          full && "h-[calc(100dvh-24px)]",
         )}
+      >
+        <div
+          className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b px-4 py-2.5 text-sm"
+          data-testid="designer-summary"
+        >
+          <span className="font-bold">Solar design</span>
+          <span>
+            <span className="font-semibold">{totalPanels}</span> panels
+          </span>
+          <span>
+            <span className="font-semibold">{kWp.toFixed(2)}</span> kWp
+          </span>
+          <span>
+            <span className="font-semibold">
+              {result.annualKwh
+                ? result.annualKwh.toLocaleString("en-GB")
+                : "–"}
+            </span>{" "}
+            kWh a year
+          </span>
+          {full && <span className="ml-auto text-ink-3">{savedLabel}</span>}
+        </div>
         {props.canSearch && (
           <AddressSearch searching={searching} onSearch={runSearch} />
         )}
-        <div
-          className="flex flex-wrap items-center gap-1.5 border-b px-4 py-3"
-          role="toolbar"
-          aria-label="Design tools"
-        >
-          {tools.map((t) => {
-            const active = t.key === tool;
-            return (
-              <button
-                key={t.key}
-                type="button"
-                aria-pressed={t.key === "autofill" ? undefined : active}
-                onClick={() =>
-                  t.key === "autofill"
-                    ? seg
-                      ? fill(seg)
-                      : flash("Select a roof to fill with panels.")
-                    : chooseTool(t.key)
-                }
-                className={cn(
-                  "inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted",
-                  active &&
-                    "bg-accent-tint text-accent-strong hover:bg-accent-tint",
-                )}
-              >
-                <t.icon
-                  className="size-[18px]"
-                  strokeWidth={1.75}
-                  aria-hidden
-                />{" "}
-                {t.label}
-              </button>
-            );
-          })}
-          {props.photos.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setShowPhotos((v) => !v)}
-              aria-pressed={showPhotos}
-              className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted"
-            >
-              <Images className="size-[18px]" strokeWidth={1.75} aria-hidden />{" "}
-              Survey photos
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={() => setFull((f) => !f)}
-            aria-pressed={full}
-            className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted"
-          >
-            {full ? (
-              <Minimize2
-                className="size-[18px]"
-                strokeWidth={1.75}
-                aria-hidden
-              />
-            ) : (
-              <Maximize2
-                className="size-[18px]"
-                strokeWidth={1.75}
-                aria-hidden
-              />
-            )}
-            {full ? "Exit full screen" : "Full screen"}
-          </button>
-          {can3d && (
-            <button
-              type="button"
-              aria-pressed={view3d}
-              onClick={() => setView3d((v) => !v)}
-              className="inline-flex h-10 items-center gap-2 rounded-md px-3 text-sm font-semibold text-ink-2 hover:bg-muted aria-pressed:bg-muted"
-            >
-              <Box className="size-[18px]" strokeWidth={1.75} aria-hidden />
-              {view3d ? "Back to plan" : "3D view"}
-            </button>
-          )}
-          <label className="ml-auto inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
-            <input
-              type="checkbox"
-              checked={shading}
-              onChange={(e) => setShading(e.target.checked)}
-              className="size-[18px] accent-[var(--primary)]"
-            />{" "}
-            Shading
-          </label>
-          {(props.canSearch || sunData) && (
-            <label className="inline-flex items-center gap-2 text-sm font-semibold text-ink-2">
-              <input
-                type="checkbox"
-                checked={sunOn}
-                disabled={sunLoading}
-                onChange={(e) => void toggleSunlight(e.target.checked)}
-                className="size-[18px] accent-[var(--primary)]"
-              />
-              {sunLoading ? "Loading sunlight…" : "Sunlight per panel"}
-            </label>
-          )}
-        </div>
 
-        {tool !== "select" && (
-          <div
-            className="border-b bg-surface-subtle px-4 py-2 text-[13px]"
-            aria-label="Tool options"
-          >
-            {/* The controls keep their height whether or not a drawing is under way, so the plan doesn't jump mid-drawing. */}
-            <div className="flex min-h-8 flex-wrap items-center gap-2">
-              {tool === "strings" && (
-                <div
-                  className="flex flex-wrap items-center gap-1.5"
-                  role="radiogroup"
-                  aria-label="String to wire"
-                >
-                  {Array.from(
-                    { length: Math.max(1, maxString) },
-                    (_, i) => i + 1,
-                  ).map((n) => (
-                    <button
-                      key={n}
-                      type="button"
-                      role="radio"
-                      aria-checked={activeString === n}
-                      onClick={() => setActiveString(n)}
-                      className={cn(
-                        "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-semibold",
-                        activeString === n
-                          ? "border-2 bg-card"
-                          : "border-input text-ink-2",
-                      )}
-                      style={
-                        activeString === n
-                          ? { borderColor: stringColour(n) }
-                          : undefined
-                      }
-                    >
-                      <span
-                        aria-hidden
-                        className="size-2.5 rounded-[2px]"
-                        style={{ background: stringColour(n) }}
-                      />
-                      String {n}
-                      <span className="font-normal text-ink-3">
-                        ({wired.strings.find((s) => s.n === n)?.panels ?? 0})
-                      </span>
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    onClick={() => setActiveString(maxString + 1)}
-                    className="inline-flex h-8 items-center gap-1 rounded-md border border-dashed border-input px-2.5 font-semibold text-ink-2"
-                  >
-                    <Plus className="size-3.5" aria-hidden /> New string
-                  </button>
-                </div>
-              )}
-              {tool === "cable" && (
-                <>
-                  <label
-                    htmlFor="cable-kind"
-                    className="font-semibold text-ink-2"
-                  >
-                    Cable
-                  </label>
-                  <Select
-                    id="cable-kind"
-                    value={cableKind}
-                    onChange={(e) => setCableKind(e.target.value as CableKind)}
-                    className="h-8 w-36 px-2 text-[13px]"
-                  >
-                    {CABLE_KINDS.map((k) => (
-                      <option key={k} value={k}>
-                        {CABLE_LABELS[k]}
-                      </option>
-                    ))}
-                  </Select>
-                  {draft && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => finishCable(draft)}
-                        disabled={draft.length < 2}
-                        className="inline-flex h-8 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
-                      >
-                        Finish cable
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setDraft(null)}
-                        className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
-                      >
-                        Cancel
-                      </button>
-                    </>
-                  )}
-                </>
-              )}
-              {tool === "draw" && roofDraft && (
-                <>
-                  <span className="font-semibold text-ink-2">
-                    {roofDraft.length} corner{roofDraft.length === 1 ? "" : "s"}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => finishRoof(roofDraft)}
-                    disabled={roofDraft.length < 3}
-                    className="inline-flex h-8 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
-                  >
-                    Finish roof
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRoofDraft((d) =>
-                        d && d.length > 1 ? d.slice(0, -1) : null,
-                      )
-                    }
-                    className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
-                  >
-                    Undo corner
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setRoofDraft(null)}
-                    className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
-                  >
-                    Cancel
-                  </button>
-                </>
-              )}
-              {tool === "mark" && (
-                <>
-                  <label
-                    htmlFor="marker-kind"
-                    className="font-semibold text-ink-2"
-                  >
-                    Mark
-                  </label>
-                  <Select
-                    id="marker-kind"
-                    value={markerKind}
-                    onChange={(e) =>
-                      setMarkerKind(e.target.value as MarkerKind)
-                    }
-                    className="h-8 w-48 px-2 text-[13px]"
-                  >
-                    {MARKER_KINDS.map((k) => (
-                      <option key={k} value={k}>
-                        {MARKER_LABELS[k]}
-                      </option>
-                    ))}
-                  </Select>
-                </>
-              )}
-            </div>
-            <p className="mt-1 text-ink-3">{hint[tool]}</p>
-          </div>
-        )}
-
-        <div className="relative bg-[#dce5d2]">
-          <div className="pointer-events-none absolute top-4 left-4 z-10 flex max-w-[60%] flex-col gap-2">
-            {segments.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setRoofsOpen((o) => !o)}
-                aria-expanded={roofsOpen}
-                aria-controls="roof-list"
-                className="pointer-events-auto inline-flex w-fit items-center gap-1.5 rounded-md border bg-card px-3 py-1.5 text-sm font-semibold text-ink-2 shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
-              >
-                {roofsOpen ? (
-                  <ChevronUp className="size-4" aria-hidden />
-                ) : (
-                  <ChevronDown className="size-4" aria-hidden />
-                )}
-                Roofs ({segments.length})
-              </button>
-            )}
-            <div id="roof-list" className="contents">
-              {segments
-                .filter((s) => roofsOpen || s.id === selectedSeg)
-                .map((s) => (
-                  <button
-                    key={s.id}
-                    type="button"
-                    onClick={() => setSelectedSeg(s.id)}
-                    aria-pressed={s.id === selectedSeg}
-                    className={cn(
-                      "pointer-events-auto w-fit rounded-md border bg-card px-3 py-1.5 text-left text-sm font-semibold shadow-[0_1px_2px_rgba(16,24,40,0.06)]",
-                      s.id === selectedSeg
-                        ? "border-2 border-primary text-accent-strong"
-                        : "text-ink-2",
-                      !s.used && "text-muted-foreground",
-                    )}
-                  >
-                    {s.label.split(" · ")[0]} · {facing(s.azimuth)} ·{" "}
-                    {Math.round(s.pitch)}° ·{" "}
-                    {s.used ? `${s.panels.length} panels` : "not used"}
-                  </button>
-                ))}
-            </div>
-            {seg?.obstructions.map((o, i) => (
-              <span
-                key={i}
-                className="w-fit rounded-md border border-warning-border bg-warning-tint px-3 py-1.5 text-sm font-semibold text-warning-text"
-              >
-                {o.label}
-                {setback != null && ` · ${setback} m setback`}
-              </span>
-            ))}
-          </div>
-
+        <div className={canvasClass}>
           {view3d && can3d ? (
             <View3D
               apiKey={props.mapsBrowserKey!}
               centre={position!}
-              className={
-                full
-                  ? "relative h-[calc(100dvh-170px)] min-h-[420px] w-full"
-                  : "relative aspect-square max-h-[760px] w-full"
-              }
+              className="absolute inset-0"
             />
           ) : useMap ? (
             <PlanMap
@@ -2104,11 +1808,7 @@ export function SolarDesigner(props: SolarDesignerProps) {
               svgRef={svgRef}
               label={planLabel}
               onFail={setMapError}
-              className={
-                full
-                  ? "relative h-[calc(100dvh-170px)] min-h-[420px] w-full"
-                  : "relative aspect-square max-h-[760px] w-full"
-              }
+              className="absolute inset-0"
             >
               {plan}
             </PlanMap>
@@ -2116,12 +1816,9 @@ export function SolarDesigner(props: SolarDesignerProps) {
             <svg
               ref={svgRef}
               viewBox={`${cx - vs / 2} ${cy - vs / 2} ${vs} ${vs}`}
-              preserveAspectRatio={full ? "xMidYMid slice" : "xMidYMid meet"}
+              preserveAspectRatio="xMidYMid meet"
               className={cn(
-                "block w-full touch-none select-none",
-                full
-                  ? "h-[calc(100dvh-170px)] min-h-[420px]"
-                  : "aspect-square max-h-[760px]",
+                "absolute inset-0 block size-full touch-none select-none",
                 tool !== "select" && "cursor-crosshair",
               )}
               role="img"
@@ -2131,34 +1828,344 @@ export function SolarDesigner(props: SolarDesignerProps) {
             </svg>
           )}
 
-          {!useMap && (
-            <>
+          {/* Drawing tools down the left, like a drawing app. */}
+          <div
+            role="toolbar"
+            aria-label="Design tools"
+            aria-orientation="vertical"
+            className="absolute top-3 left-3 z-20 flex max-h-[calc(100%-24px)] flex-col gap-0.5 overflow-y-auto rounded-xl border bg-card p-1 shadow-[0_4px_12px_rgba(16,24,40,0.12)]"
+          >
+            {tools.map((t) => {
+              const active = t.key === tool;
+              return (
+                <button
+                  key={t.key}
+                  type="button"
+                  aria-pressed={t.key === "autofill" ? undefined : active}
+                  aria-label={t.label}
+                  title={t.label}
+                  onClick={() =>
+                    t.key === "autofill"
+                      ? seg
+                        ? fill(seg)
+                        : flash("Select a roof to fill with panels.")
+                      : chooseTool(t.key)
+                  }
+                  className={railBtn(active)}
+                >
+                  <t.icon className="size-5" strokeWidth={1.75} aria-hidden />
+                  <span aria-hidden>{t.short ?? t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          {/* View and layer switches down the right. */}
+          <div className="absolute top-3 right-3 z-20 flex flex-col items-center gap-2">
+            {!useMap && !view3d && (
               <div
-                className="absolute top-4 right-4 flex size-14 flex-col items-center justify-center rounded-full border bg-card text-xs font-bold shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
+                className="flex size-12 flex-col items-center justify-center rounded-full border bg-card text-[11px] font-bold shadow-[0_1px_2px_rgba(16,24,40,0.06)]"
                 aria-label="North is up"
               >
                 <span>N</span>
-                <span className="h-4 w-0.5 rounded bg-red-600" aria-hidden />
+                <span className="h-3.5 w-0.5 rounded bg-red-600" aria-hidden />
               </div>
-              <div className="absolute right-4 bottom-4 flex flex-col overflow-hidden rounded-lg border bg-card shadow-[0_1px_2px_rgba(16,24,40,0.06)]">
+            )}
+            <div className="flex flex-col gap-0.5 rounded-xl border bg-card p-1 shadow-[0_4px_12px_rgba(16,24,40,0.12)]">
+              <button
+                type="button"
+                onClick={() => setFull((f) => !f)}
+                aria-pressed={full}
+                aria-label={full ? "Exit full screen" : "Full screen"}
+                title={full ? "Exit full screen (Esc)" : "Full screen"}
+                className={railBtn(full)}
+              >
+                {full ? (
+                  <Minimize2
+                    className="size-5"
+                    strokeWidth={1.75}
+                    aria-hidden
+                  />
+                ) : (
+                  <Maximize2
+                    className="size-5"
+                    strokeWidth={1.75}
+                    aria-hidden
+                  />
+                )}
+                <span aria-hidden>{full ? "Exit" : "Full screen"}</span>
+              </button>
+              {can3d && (
                 <button
                   type="button"
-                  aria-label="Zoom in"
-                  onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z * 1.4))}
-                  className="flex size-11 items-center justify-center border-b hover:bg-muted"
+                  aria-pressed={view3d}
+                  aria-label={view3d ? "Back to plan" : "3D view"}
+                  title="Google's 3D view of the site, to look around the roof"
+                  onClick={() => setView3d((v) => !v)}
+                  className={railBtn(view3d)}
                 >
-                  <Plus className="size-4" aria-hidden />
+                  <Box className="size-5" strokeWidth={1.75} aria-hidden />
+                  <span aria-hidden>3D</span>
                 </button>
+              )}
+              {props.mapsBrowserKey && position && props.aerial && (
                 <button
                   type="button"
-                  aria-label="Zoom out"
-                  onClick={() => setZoom((z) => Math.max(0.5, z / 1.4))}
-                  className="flex size-11 items-center justify-center hover:bg-muted"
+                  aria-pressed={liveMap}
+                  aria-label="Live Google map"
+                  title="Google's live map: look around the area, or switch map type. Zooms less far than the photo."
+                  onClick={() => {
+                    setView3d(false);
+                    setLiveMap((v) => !v);
+                  }}
+                  className={railBtn(liveMap && !view3d)}
                 >
-                  <Minus className="size-4" aria-hidden />
+                  <MapIcon className="size-5" strokeWidth={1.75} aria-hidden />
+                  <span aria-hidden>Map</span>
                 </button>
+              )}
+              <label
+                className={cn(railBtn(shading), "relative cursor-pointer")}
+                title="Show shade on the roofs"
+              >
+                <input
+                  type="checkbox"
+                  checked={shading}
+                  onChange={(e) => setShading(e.target.checked)}
+                  aria-label="Shading"
+                  className="absolute inset-0 cursor-pointer appearance-none rounded-lg opacity-0"
+                />
+                <CloudSun className="size-5" strokeWidth={1.75} aria-hidden />
+                <span aria-hidden>Shading</span>
+              </label>
+              {(props.canSearch || sunData) && (
+                <label
+                  className={cn(railBtn(sunOn), "relative cursor-pointer")}
+                  title="Colour each panel by the sunlight it gets (Google)"
+                >
+                  <input
+                    type="checkbox"
+                    checked={sunOn}
+                    disabled={sunLoading}
+                    onChange={(e) => void toggleSunlight(e.target.checked)}
+                    aria-label="Sunlight per panel"
+                    className="absolute inset-0 cursor-pointer appearance-none rounded-lg opacity-0"
+                  />
+                  <Sun className="size-5" strokeWidth={1.75} aria-hidden />
+                  <span aria-hidden>
+                    {sunLoading ? "Loading…" : "Sunlight"}
+                  </span>
+                </label>
+              )}
+              {props.photos.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowPhotos((v) => !v)}
+                  aria-pressed={showPhotos}
+                  aria-label="Survey photos"
+                  title="Survey photos"
+                  className={railBtn(showPhotos)}
+                >
+                  <Images className="size-5" strokeWidth={1.75} aria-hidden />
+                  <span aria-hidden>Photos</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {tool !== "select" && (
+            <div
+              className="absolute top-3 right-[92px] left-[88px] z-20 rounded-xl border bg-card/95 px-3 py-2 text-[13px] shadow-[0_4px_12px_rgba(16,24,40,0.12)]"
+              aria-label="Tool options"
+            >
+              <div className="flex min-h-8 flex-wrap items-center gap-2">
+                {tool === "strings" && (
+                  <div
+                    className="flex flex-wrap items-center gap-1.5"
+                    role="radiogroup"
+                    aria-label="String to wire"
+                  >
+                    {Array.from(
+                      { length: Math.max(1, maxString) },
+                      (_, i) => i + 1,
+                    ).map((n) => (
+                      <button
+                        key={n}
+                        type="button"
+                        role="radio"
+                        aria-checked={activeString === n}
+                        onClick={() => setActiveString(n)}
+                        className={cn(
+                          "inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 font-semibold",
+                          activeString === n
+                            ? "border-2 bg-card"
+                            : "border-input text-ink-2",
+                        )}
+                        style={
+                          activeString === n
+                            ? { borderColor: stringColour(n) }
+                            : undefined
+                        }
+                      >
+                        <span
+                          aria-hidden
+                          className="size-2.5 rounded-[2px]"
+                          style={{ background: stringColour(n) }}
+                        />
+                        String {n}
+                        <span className="font-normal text-ink-3">
+                          ({wired.strings.find((s) => s.n === n)?.panels ?? 0})
+                        </span>
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setActiveString(maxString + 1)}
+                      className="inline-flex h-8 items-center gap-1 rounded-md border border-dashed border-input px-2.5 font-semibold text-ink-2"
+                    >
+                      <Plus className="size-3.5" aria-hidden /> New string
+                    </button>
+                  </div>
+                )}
+                {tool === "cable" && (
+                  <>
+                    <label
+                      htmlFor="cable-kind"
+                      className="font-semibold text-ink-2"
+                    >
+                      Cable type
+                    </label>
+                    <Select
+                      id="cable-kind"
+                      value={cableKind}
+                      onChange={(e) =>
+                        setCableKind(e.target.value as CableKind)
+                      }
+                      className="h-8 w-36 px-2 text-[13px]"
+                    >
+                      {CABLE_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {CABLE_LABELS[k]}
+                        </option>
+                      ))}
+                    </Select>
+                    {draft && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => finishCable(draft)}
+                          disabled={draft.length < 2}
+                          className="inline-flex h-8 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
+                        >
+                          Finish cable
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDraft(null)}
+                          className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
+                        >
+                          Cancel
+                        </button>
+                      </>
+                    )}
+                  </>
+                )}
+                {tool === "draw" && roofDraft && (
+                  <>
+                    <span className="font-semibold text-ink-2">
+                      {roofDraft.length} corner
+                      {roofDraft.length === 1 ? "" : "s"}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => finishRoof(roofDraft)}
+                      disabled={roofDraft.length < 3}
+                      className="inline-flex h-8 items-center rounded-md bg-primary px-3 font-semibold text-primary-foreground disabled:opacity-50"
+                    >
+                      Finish roof
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRoofDraft((d) =>
+                          d && d.length > 1 ? d.slice(0, -1) : null,
+                        )
+                      }
+                      className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
+                    >
+                      Undo corner
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRoofDraft(null)}
+                      className="inline-flex h-8 items-center rounded-md border border-input px-3 font-semibold text-ink-2"
+                    >
+                      Cancel
+                    </button>
+                  </>
+                )}
+                {tool === "mark" && (
+                  <>
+                    <label
+                      htmlFor="marker-kind"
+                      className="font-semibold text-ink-2"
+                    >
+                      What to mark
+                    </label>
+                    <Select
+                      id="marker-kind"
+                      value={markerKind}
+                      onChange={(e) =>
+                        setMarkerKind(e.target.value as MarkerKind)
+                      }
+                      className="h-8 w-48 px-2 text-[13px]"
+                    >
+                      {MARKER_KINDS.map((k) => (
+                        <option key={k} value={k}>
+                          {MARKER_LABELS[k]}
+                        </option>
+                      ))}
+                    </Select>
+                  </>
+                )}
               </div>
-            </>
+              <p className="mt-1 text-ink-3">{hint[tool]}</p>
+            </div>
+          )}
+
+          {seg && seg.obstructions.length > 0 && (
+            <div className="pointer-events-none absolute bottom-3 left-[88px] z-10 flex max-w-[50%] flex-wrap gap-1.5">
+              {seg.obstructions.map((o, i) => (
+                <span
+                  key={i}
+                  className="rounded-md border border-warning-border bg-warning-tint px-2.5 py-1 text-[13px] font-semibold text-warning-text"
+                >
+                  {o.label}
+                  {setback != null && ` · ${setback} m setback`}
+                </span>
+              ))}
+            </div>
+          )}
+
+          {!useMap && !view3d && (
+            <div className="absolute right-3 bottom-3 z-20 flex flex-col overflow-hidden rounded-xl border bg-card shadow-[0_4px_12px_rgba(16,24,40,0.12)]">
+              <button
+                type="button"
+                aria-label="Zoom in"
+                onClick={() => setZoom((z) => Math.min(MAX_ZOOM, z * 1.4))}
+                className="flex size-11 items-center justify-center border-b hover:bg-muted"
+              >
+                <Plus className="size-4" aria-hidden />
+              </button>
+              <button
+                type="button"
+                aria-label="Zoom out"
+                onClick={() => setZoom((z) => Math.max(0.5, z / 1.4))}
+                className="flex size-11 items-center justify-center hover:bg-muted"
+              >
+                <Minus className="size-4" aria-hidden />
+              </button>
+            </div>
           )}
           {selectedPanel && (
             <div className="absolute bottom-4 left-1/2 flex -translate-x-1/2 items-center gap-2 rounded-xl bg-foreground px-4 py-2 text-sm font-semibold text-white">
@@ -2304,7 +2311,12 @@ export function SolarDesigner(props: SolarDesignerProps) {
         )}
       </section>
 
-      <div className="flex flex-col gap-5">
+      <div
+        className={cn(
+          "flex flex-col gap-4",
+          full && "h-[calc(100dvh-24px)] overflow-y-auto pr-1",
+        )}
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <p
             className="flex items-center gap-1.5 text-[13px] text-ink-3"
@@ -2346,6 +2358,75 @@ export function SolarDesigner(props: SolarDesignerProps) {
             </div>
           )}
         </div>
+
+        <section
+          aria-labelledby="faces-heading"
+          className="flex flex-col gap-2 rounded-lg border bg-card p-4"
+        >
+          <div className="flex items-center justify-between gap-2">
+            <h2 id="faces-heading" className="text-[15px] font-bold">
+              Roof faces
+            </h2>
+            <span className="text-[13px] text-ink-3">
+              {segments.length} face{segments.length === 1 ? "" : "s"}
+            </span>
+          </div>
+          {segments.length === 0 && (
+            <p className="text-[13px] text-ink-3">
+              No roof faces yet. Draw one on the photo: click each corner,
+              gutter edge first.
+            </p>
+          )}
+          <ul className="flex flex-col gap-1.5">
+            {segments.map((s) => {
+              const name = s.label.split(" · ")[0];
+              const on = s.id === selectedSeg;
+              return (
+                <li key={s.id}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedSeg(s.id)}
+                    aria-pressed={on}
+                    aria-label={`${name} · ${facing(s.azimuth)} · ${Math.round(s.pitch)}° · ${s.used ? `${s.panels.length} panels` : "not used"}`}
+                    className={cn(
+                      "flex w-full items-center gap-3 rounded-md border px-3 py-2 text-left hover:bg-surface-subtle",
+                      on && "border-2 border-primary bg-accent-tint/40",
+                      !s.used && "opacity-60",
+                    )}
+                  >
+                    <span className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-ink-2">
+                      <Triangle className="size-4" aria-hidden />
+                    </span>
+                    <span className="flex min-w-0 flex-col gap-1">
+                      <span className="text-sm font-semibold">{name}</span>
+                      <span className="flex flex-wrap gap-1 text-[12px] text-ink-2">
+                        <span className="rounded bg-muted px-1.5 py-0.5">
+                          {Math.round(s.pitch)}°
+                        </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5">
+                          {facing(s.azimuth)}
+                        </span>
+                        <span className="rounded bg-muted px-1.5 py-0.5">
+                          {Math.round(faceArea(s))} m²
+                        </span>
+                        <span className="rounded bg-accent-tint px-1.5 py-0.5 font-semibold text-accent-strong">
+                          {s.used ? `${s.panels.length} panels` : "not used"}
+                        </span>
+                      </span>
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <button
+            type="button"
+            onClick={() => chooseTool("draw")}
+            className="inline-flex h-9 items-center justify-center gap-1.5 rounded-md border border-dashed border-input text-sm font-semibold text-ink-2 hover:bg-surface-subtle"
+          >
+            <Plus className="size-4" aria-hidden /> Add roof face
+          </button>
+        </section>
 
         {seg && (
           <section

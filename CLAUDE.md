@@ -100,6 +100,9 @@ design rules: never invent rule values).
   straight from the product library. Full screen is remembered per device.
   "3D view" shows Google's photorealistic 3D of the site to look at (needs
   the Map Tiles API on the browser key); panels are placed on the plan only.
+  The designer opens on the site photo (Google's zoom-20 picture with the four
+  sharper zoom-21 quarters over it, zooms to 16×); "Map" switches to the live
+  Google map, which can't zoom as far.
 
 ## Environments
 

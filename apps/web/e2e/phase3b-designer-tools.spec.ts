@@ -71,7 +71,7 @@ test("drag-fill, strings, markers, cable, measure and downloads", async ({ page 
   // Mark the inverter and meter box off the roof.
   for (const [kind, x, y] of [["Inverter", -8, 6], ["Meter box", 8, 6]] as const) {
     await tools.getByRole("button", { name: "Mark" }).click();
-    await page.getByLabel("Mark", { exact: true }).selectOption({ label: kind });
+    await page.getByLabel("What to mark").selectOption({ label: kind });
     const p = await at(x, y);
     await page.mouse.click(p.x, p.y);
     await expect(page.getByRole("status").filter({ hasText: `${kind} marked` })).toBeVisible();
@@ -80,7 +80,7 @@ test("drag-fill, strings, markers, cable, measure and downloads", async ({ page 
 
   // An AC cable from the inverter to the meter box (points snap to the markers): 16 m on plan.
   await tools.getByRole("button", { name: "Cable" }).click();
-  await page.getByLabel("Cable", { exact: true }).selectOption("ac");
+  await page.getByLabel("Cable type").selectOption("ac");
   for (const [x, y] of [[-7.8, 6.1], [-8, 9], [8, 9], [8.2, 5.9]]) {
     const p = await at(x, y);
     await page.mouse.click(p.x, p.y);

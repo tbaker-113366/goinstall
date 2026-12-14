@@ -63,11 +63,12 @@ test("draw an odd-shaped roof, reshape it, pick a panel and go full screen", asy
   await expect(page.getByRole("status").filter({ hasText: /Panel chosen|no size for this panel/ })).toBeVisible();
   await expect(page.getByRole("button", { name: "Find another panel in the library" })).toBeVisible();
 
-  // Full screen: the plan fills the window with the system summary on top; Escape leaves it.
-  await tools.getByRole("button", { name: "Full screen" }).click();
+  // Full screen: the plan fills the window; Escape leaves it.
+  await page.getByRole("button", { name: "Full screen" }).click();
   await expect(page.getByTestId("designer-summary")).toContainText(/panels/);
   const plan = (await page.getByRole("img", { name: /Roof plan/ }).boundingBox())!;
   expect(plan.height).toBeGreaterThan(1000);
   await page.keyboard.press("Escape");
-  await expect(page.getByTestId("designer-summary")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Full screen" })).toBeVisible();
+  expect((await page.getByRole("img", { name: /Roof plan/ }).boundingBox())!.height).toBeLessThan(plan.height);
 });

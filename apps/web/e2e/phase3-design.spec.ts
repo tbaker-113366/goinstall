@@ -56,14 +56,14 @@ test("design rules upload, solar auto-fill and MCS figure, EV cable sizing", asy
   await page.getByRole("toolbar", { name: "Design tools" }).getByRole("button", { name: "Fill panels" }).click();
   await expect(page.getByRole("status").filter({ hasText: /12 panels placed/ })).toBeVisible();
   // 12 × 445 W = 5.34 kWp; × 1000 kWh/kWp × shade factor 1 = 5340 kWh.
-  await expect(page.getByText("5.34 kWp")).toBeVisible();
-  await expect(page.getByText("5,340 kWh")).toBeVisible();
+  await expect(page.getByRole("definition").filter({ hasText: "5.34 kWp" })).toBeVisible();
+  await expect(page.getByText("5,340 kWh", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "G99 application needed" })).toBeVisible();
   await expect(page.getByText(/Saved .* ago|Saved just now/)).toBeVisible({ timeout: 20_000 });
 
   // Saved and recalculated server-side: reload shows the stored design.
   await page.reload();
-  await expect(page.getByText("5,340 kWh")).toBeVisible();
+  await expect(page.getByText("5,340 kWh", { exact: true })).toBeVisible();
 
   // EV: supply, charger and a route; cable sized from the uploaded table.
   await page.getByRole("link", { name: "EV charger" }).click();
